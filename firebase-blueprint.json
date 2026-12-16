@@ -1,0 +1,332 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated EthioFitness user profile, health metrics, calorie goal, workout streak, and admin-locked subscription state.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the user."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User's full name."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "Validated Ethiopian phone number (09.../07... or +2519.../+2517...)."
+        },
+        "email": {
+          "type": "string",
+          "description": "Email address auto-filled from Google Sign-In."
+        },
+        "age": {
+          "type": "integer",
+          "description": "User age in years (13-100)."
+        },
+        "gender": {
+          "type": "string",
+          "enum": ["Male", "Female", "Other"],
+          "description": "User gender."
+        },
+        "weightKg": {
+          "type": "number",
+          "description": "Current weight in kilograms."
+        },
+        "heightCm": {
+          "type": "number",
+          "description": "Height in centimeters."
+        },
+        "fitnessGoal": {
+          "type": "string",
+          "enum": ["Weight Loss", "Muscle Gain", "Maintenance", "Endurance"],
+          "description": "Primary fitness objective."
+        },
+        "activityLevel": {
+          "type": "string",
+          "enum": ["Sedentary", "Moderate", "Active"],
+          "description": "Daily physical activity level."
+        },
+        "dailyCalorieGoal": {
+          "type": "integer",
+          "description": "Calculated daily kcal target."
+        },
+        "onboardingCompleted": {
+          "type": "boolean",
+          "description": "Whether mandatory onboarding profile form has been completed."
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["free", "pending_verification", "active", "expired"],
+          "description": "Subscription tier status; locked so only Super-Admin can activate or expire."
+        },
+        "subscriptionStartDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when 30-day premium was activated by Super-Admin."
+        },
+        "subscriptionEndDate": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp exactly 30 days after subscriptionStartDate; locked to Super-Admin."
+        },
+        "workoutStreak": {
+          "type": "integer",
+          "description": "Consecutive completed workout days."
+        },
+        "lastWorkoutDate": {
+          "type": "string",
+          "description": "YYYY-MM-DD date of last completed daily workout."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "phoneNumber",
+        "email",
+        "age",
+        "gender",
+        "weightKg",
+        "heightCm",
+        "fitnessGoal",
+        "activityLevel",
+        "dailyCalorieGoal",
+        "onboardingCompleted",
+        "subscriptionStatus",
+        "workoutStreak",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "MealLog": {
+      "title": "MealLog",
+      "description": "AI-analyzed meal nutrition record logged to the user's daily calorie tracker.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "foodName": {
+          "type": "string",
+          "description": "Detected dish name (e.g., Injera with Shiro Wat)."
+        },
+        "portionSize": {
+          "type": "string",
+          "description": "Estimated portion size."
+        },
+        "calories": {
+          "type": "integer",
+          "description": "Estimated total kcal."
+        },
+        "proteinGrams": {
+          "type": "number",
+          "description": "Estimated protein in grams."
+        },
+        "carbsGrams": {
+          "type": "number",
+          "description": "Estimated carbohydrates in grams."
+        },
+        "fatsGrams": {
+          "type": "number",
+          "description": "Estimated fats in grams."
+        },
+        "fiberGrams": {
+          "type": "number",
+          "description": "Estimated dietary fiber in grams."
+        },
+        "healthScore": {
+          "type": "integer",
+          "description": "1-10 health alignment score."
+        },
+        "dietaryAdvice": {
+          "type": "string",
+          "description": "Goal-specific nutrition advice from Gemini."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Local date key YYYY-MM-DD."
+        },
+        "mealType": {
+          "type": "string",
+          "enum": ["Breakfast", "Lunch", "Dinner", "Snack"],
+          "description": "Meal category."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of meal log creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of meal log update."
+        }
+      },
+      "required": [
+        "userId",
+        "foodName",
+        "portionSize",
+        "calories",
+        "proteinGrams",
+        "carbsGrams",
+        "fatsGrams",
+        "fiberGrams",
+        "healthScore",
+        "dietaryAdvice",
+        "dateKey",
+        "mealType",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "WorkoutLog": {
+      "title": "WorkoutLog",
+      "description": "Daily personalized workout routine and exercise completion state for a premium user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner Firebase Auth UID."
+        },
+        "dateKey": {
+          "type": "string",
+          "description": "Workout date YYYY-MM-DD."
+        },
+        "routineTitle": {
+          "type": "string",
+          "description": "Generated workout title."
+        },
+        "focusArea": {
+          "type": "string",
+          "description": "Targeted fitness focus area."
+        },
+        "exercises": {
+          "type": "array",
+          "description": "List of structured exercise objects (id, name, targetMuscle, sets, reps, restSeconds)."
+        },
+        "completedExerciseIds": {
+          "type": "array",
+          "description": "IDs of exercises checked off for this day."
+        },
+        "totalExercises": {
+          "type": "integer",
+          "description": "Total number of exercises in the routine."
+        },
+        "completed": {
+          "type": "boolean",
+          "description": "Whether all exercises for the day are completed."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of workout creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last completion update."
+        }
+      },
+      "required": [
+        "userId",
+        "dateKey",
+        "routineTitle",
+        "focusArea",
+        "exercises",
+        "completedExerciseIds",
+        "totalExercises",
+        "completed",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "VerificationRequest": {
+      "title": "VerificationRequest",
+      "description": "Telebirr manual payment verification submission sent before Telegram screenshot redirect.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Submitting user UID."
+        },
+        "fullName": {
+          "type": "string",
+          "description": "User full name."
+        },
+        "email": {
+          "type": "string",
+          "description": "User email address."
+        },
+        "phoneNumber": {
+          "type": "string",
+          "description": "User Ethiopian phone number."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["Telebirr"],
+          "description": "Payment channel."
+        },
+        "telebirrAccount": {
+          "type": "string",
+          "description": "Recipient Telebirr account number (0923242922)."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending_verification", "approved", "revoked"],
+          "description": "Verification workflow state."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when request was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last request update."
+        }
+      },
+      "required": [
+        "userId",
+        "fullName",
+        "email",
+        "phoneNumber",
+        "paymentMethod",
+        "telebirrAccount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User health profile and admin-protected subscription state."
+    },
+    "/users/{userId}/meal_logs/{mealId}": {
+      "schema": { "$ref": "#/entities/MealLog" },
+      "description": "User-scoped daily meal logs captured via the Gemini Vision AI Food Scanner."
+    },
+    "/users/{userId}/workout_logs/{dateKey}": {
+      "schema": { "$ref": "#/entities/WorkoutLog" },
+      "description": "User-scoped daily personalized workouts and completion progress."
+    },
+    "/verification_requests/{userId}": {
+      "schema": { "$ref": "#/entities/VerificationRequest" },
+      "description": "Telebirr payment verification requests reviewed by the Super-Admin."
+    }
+  }
+}

@@ -1,0 +1,14 @@
+<resources>
+    <string name="app_name">EthioFitness</string>
+    <string name="tagline_athletic">AI Nutrition &amp; Peak Performance</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="onboarding_title">Complete Your Athlete Profile</string>
+    <string name="onboarding_subtitle">Required once to personalize your daily calories, AI food insights, and workouts.</string>
+    <string name="telebirr_account_name">Meseret Alem</string>
+    <string name="telebirr_phone_number">0923242922</string>
+    <string name="telegram_verify_url">https://t.me/Ethiofitnesset</string>
+    <string name="upgrade_to_premium">Upgrade to Premium</string>
+    <string name="i_have_paid_verify">I Have Paid - Verify Now</string>
+    <string name="copy_number">Copy Number</string>
+    <string name="admin_portal_route">/admin-root-portal</string>
+</resources>
