@@ -230,19 +230,29 @@ class EthioFitnessRepository(
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
+            val normalized = languageCode.trim().lowercase()
+            require(normalized in setOf("en", "am", "om")) {
+                "Unsupported language code: $languageCode"
+            }
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
-            if (docRef.get().await().exists()) {
-                docRef.update(
-                    mapOf(
-                        "preferredLanguage" to languageCode,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
+            docRef.update(
+                mapOf(
+                    "preferredLanguage" to normalized,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
+        } catch (e: FirebaseFirestoreException) {
+            if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
+                // Onboarding hasn't created users/{uid} yet; local pref is preserved until onboarding submit.
+                Result.success(Unit)
+            } else {
+                handleFirestoreError(e, OperationType.UPDATE, docPath)
+                Result.failure(e)
+            }
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)

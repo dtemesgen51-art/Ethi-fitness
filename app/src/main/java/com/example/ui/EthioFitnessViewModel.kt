@@ -23,6 +23,7 @@ import com.example.model.WorkoutLog
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -115,6 +116,9 @@ class EthioFitnessViewModel(
     val smartMealIdeasState: StateFlow<UiState<String>?> = _smartMealIdeasState.asStateFlow()
 
     private var hasTriggeredAutoExpire = false
+    private var lastFirestoreLanguage: String? = null
+    private var pendingLanguageCode: String? = null
+    private var languagePersistJob: Job? = null
 
     val userProfileState: StateFlow<UiState<UserProfile?>> =
         repository.observeUserProfile(currentUserId)
@@ -192,11 +196,22 @@ class EthioFitnessViewModel(
         viewModelScope.launch {
             userProfileState.collect { state ->
                 val profile = (state as? UiState.Success)?.data ?: return@collect
-                // Sync preferred language from Firestore if present
-                val profileLang = AppLanguage.fromCode(profile.preferredLanguage)
-                if (profile.preferredLanguage.isNotBlank() && profileLang != _currentLanguage.value) {
-                    _currentLanguage.value = profileLang
-                    LanguagePreferences.saveLanguage(getApplication(), profileLang)
+                // Sync preferred language from Firestore without overriding an in-flight user tap
+                val profileLangCode = profile.preferredLanguage.trim().lowercase()
+                if (profileLangCode in setOf("en", "am", "om")) {
+                    if (pendingLanguageCode != null) {
+                        if (profileLangCode == pendingLanguageCode) {
+                            lastFirestoreLanguage = profileLangCode
+                            pendingLanguageCode = null
+                        }
+                    } else if (profileLangCode != lastFirestoreLanguage) {
+                        lastFirestoreLanguage = profileLangCode
+                        val profileLang = AppLanguage.fromCode(profileLangCode)
+                        if (profileLang != _currentLanguage.value) {
+                            _currentLanguage.value = profileLang
+                            LanguagePreferences.saveLanguage(getApplication(), profileLang)
+                        }
+                    }
                 }
                 // 30-Day Auto-Lock check: persist expired/free to Firestore when endDate has passed
                 if (!hasTriggeredAutoExpire && EthioFitnessRules.needsAutoExpirationLock(profile)) {
@@ -218,12 +233,27 @@ class EthioFitnessViewModel(
     }
 
     fun setLanguage(language: AppLanguage) {
+        if (_currentLanguage.value == language && lastFirestoreLanguage == language.code) return
         _currentLanguage.value = language
         LanguagePreferences.saveLanguage(getApplication(), language)
         val profile = (userProfileState.value as? UiState.Success)?.data
         if (profile != null) {
-            viewModelScope.launch {
+            pendingLanguageCode = language.code
+            languagePersistJob?.cancel()
+            languagePersistJob = viewModelScope.launch {
                 repository.updatePreferredLanguage(language.code)
+                    .onSuccess {
+                        lastFirestoreLanguage = language.code
+                        if (pendingLanguageCode == language.code) {
+                            pendingLanguageCode = null
+                        }
+                    }
+                    .onFailure { err ->
+                        if (pendingLanguageCode == language.code) {
+                            pendingLanguageCode = null
+                        }
+                        _actionMessage.value = err.localizedMessage ?: "Failed to save language preference."
+                    }
             }
         }
     }
