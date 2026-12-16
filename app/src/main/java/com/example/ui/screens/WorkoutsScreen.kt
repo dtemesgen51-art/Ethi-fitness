@@ -57,12 +57,14 @@ import com.example.core.EthioStrings
 import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
 import com.example.model.ExerciseItem
+import com.example.model.MealLog
 import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.WorkoutLog
 import com.example.ui.WorkoutGenerationState
+import com.example.ui.components.WeeklyReportCard
 import kotlinx.coroutines.delay
 
 @Composable
@@ -71,11 +73,16 @@ fun WorkoutsScreen(
     profile: UserProfile,
     subscriptionInfo: EffectiveSubscriptionInfo,
     workoutState: UiState<WorkoutLog?>,
+    recentMealsState: UiState<List<MealLog>>,
+    recentWorkoutsState: UiState<List<WorkoutLog>>,
     workoutGenState: WorkoutGenerationState,
     onGenerateWorkout: () -> Unit,
     onToggleExercise: (String, WorkoutLog) -> Unit,
-    onOpenUpgradeModal: () -> Unit
+    onOpenUpgradeModal: () -> Unit,
+    onNotifyMessage: (String) -> Unit
 ) {
+    val recentMeals = (recentMealsState as? UiState.Success)?.data ?: emptyList()
+    val recentWorkouts = (recentWorkoutsState as? UiState.Success)?.data ?: emptyList()
     Box(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
@@ -361,6 +368,16 @@ fun WorkoutsScreen(
                         }
                     }
                 }
+            }
+
+            item {
+                WeeklyReportCard(
+                    strings = strings,
+                    profile = profile,
+                    recentMeals = recentMeals,
+                    recentWorkouts = recentWorkouts,
+                    onNotifyMessage = onNotifyMessage
+                )
             }
 
             item { Spacer(Modifier.height(72.dp)) }

@@ -299,6 +299,7 @@ private fun EthioFitnessMainShell(
     val mealsState by viewModel.todayMealsState.collectAsStateWithLifecycle()
     val recentMealsState by viewModel.recentMealsState.collectAsStateWithLifecycle()
     val workoutState by viewModel.todayWorkoutState.collectAsStateWithLifecycle()
+    val recentWorkoutsState by viewModel.recentWorkoutsState.collectAsStateWithLifecycle()
     val scannerState by viewModel.scannerState.collectAsStateWithLifecycle()
     val workoutGenState by viewModel.workoutGenState.collectAsStateWithLifecycle()
     val smartMealIdeasState by viewModel.smartMealIdeasState.collectAsStateWithLifecycle()
@@ -450,6 +451,7 @@ private fun EthioFitnessMainShell(
                                 subscriptionInfo = subscriptionInfo,
                                 mealsState = mealsState,
                                 recentMealsState = recentMealsState,
+                                recentWorkoutsState = recentWorkoutsState,
                                 smartMealIdeasState = smartMealIdeasState,
                                 onOpenScanner = { navigateTo(ROUTE_SCANNER) },
                                 onOpenWorkouts = { navigateTo(ROUTE_WORKOUTS) },
@@ -457,7 +459,8 @@ private fun EthioFitnessMainShell(
                                 onOpenUpgradeModal = { tier -> viewModel.openUpgradeModal(tier) },
                                 onAddWaterGlass = { viewModel.addWaterGlass() },
                                 onGenerateMealIdeas = { viewModel.generateSmartMealIdeas() },
-                                onDeleteMeal = { mealId -> viewModel.deleteMeal(mealId) }
+                                onDeleteMeal = { mealId -> viewModel.deleteMeal(mealId) },
+                                onNotifyMessage = { msg -> viewModel.showActionMessage(msg) }
                             )
                         }
                         composable(ROUTE_SCANNER) {
@@ -484,10 +487,13 @@ private fun EthioFitnessMainShell(
                                 profile = profile,
                                 subscriptionInfo = subscriptionInfo,
                                 workoutState = workoutState,
+                                recentMealsState = recentMealsState,
+                                recentWorkoutsState = recentWorkoutsState,
                                 workoutGenState = workoutGenState,
                                 onGenerateWorkout = { viewModel.generateDailyWorkout() },
                                 onToggleExercise = { exId, workout -> viewModel.toggleExercise(exId, workout) },
-                                onOpenUpgradeModal = { viewModel.openUpgradeModal(PlanTier.PREMIUM) }
+                                onOpenUpgradeModal = { viewModel.openUpgradeModal(PlanTier.PREMIUM) },
+                                onNotifyMessage = { msg -> viewModel.showActionMessage(msg) }
                             )
                         }
                         composable(ROUTE_PROFILE) {

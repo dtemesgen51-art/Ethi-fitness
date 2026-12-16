@@ -165,6 +165,15 @@ class EthioFitnessViewModel(
                 initialValue = UiState.Loading
             )
 
+    val recentWorkoutsState: StateFlow<UiState<List<WorkoutLog>>> =
+        repository.observeRecentWorkouts(currentUserId, sevenDaysAgoKey)
+            .toUiStateFlow("Failed to load weekly workouts")
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
     val effectiveSubscription: StateFlow<EffectiveSubscriptionInfo> = combine(
         userProfileState,
         verificationRequestState
@@ -278,6 +287,10 @@ class EthioFitnessViewModel(
 
     fun clearActionMessage() {
         _actionMessage.value = null
+    }
+
+    fun showActionMessage(message: String) {
+        _actionMessage.value = message
     }
 
     fun saveProfile(

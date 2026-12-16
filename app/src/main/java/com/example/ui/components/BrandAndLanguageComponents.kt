@@ -39,8 +39,11 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -56,7 +59,7 @@ fun EthioFitnessLogoMark(
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = CharcoalBackground,
+        color = Color(0xFF131313),
         border = BorderStroke(1.dp, EmeraldPrimary.copy(alpha = 0.55f)),
         modifier = modifier.size(size)
     ) {
@@ -67,6 +70,21 @@ fun EthioFitnessLogoMark(
             modifier = Modifier.fillMaxSize()
         )
     }
+}
+
+@Composable
+private fun EthioFitnessBrandWordmark() {
+    Text(
+        text = buildAnnotatedString {
+            withStyle(SpanStyle(color = Color.White, fontWeight = FontWeight.ExtraBold)) {
+                append("Ethio")
+            }
+            withStyle(SpanStyle(color = EmeraldPrimary, fontWeight = FontWeight.ExtraBold)) {
+                append("Fitness")
+            }
+        },
+        style = MaterialTheme.typography.titleLarge
+    )
 }
 
 @Composable
@@ -175,14 +193,9 @@ fun AppTopBrandBar(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        EthioFitnessLogoMark(size = 36.dp)
+                        EthioFitnessLogoMark(size = 38.dp)
                         Spacer(Modifier.width(10.dp))
-                        Text(
-                            text = "EthioFitness",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = Color.White,
-                            fontWeight = FontWeight.ExtraBold
-                        )
+                        EthioFitnessBrandWordmark()
                     }
 
                     Row(
@@ -207,14 +220,9 @@ fun AppTopBrandBar(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            EthioFitnessLogoMark(size = 36.dp)
+                            EthioFitnessLogoMark(size = 38.dp)
                             Spacer(Modifier.width(10.dp))
-                            Text(
-                                text = "EthioFitness",
-                                style = MaterialTheme.typography.titleLarge,
-                                color = Color.White,
-                                fontWeight = FontWeight.ExtraBold
-                            )
+                            EthioFitnessBrandWordmark()
                         }
 
                         if (trailingContent != null) {

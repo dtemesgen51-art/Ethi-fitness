@@ -141,6 +141,24 @@ class EthioFitnessRepository(
         )
     }
 
+    fun observeRecentWorkouts(userId: String, sinceDateKey: String): Flow<List<WorkoutLog>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch" }
+        val path = "users/$userId/workout_logs"
+        emitAll(
+            db.collection("users").document(userId).collection("workout_logs")
+                .whereGreaterThanOrEqualTo("dateKey", sinceDateKey)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(WorkoutLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
     suspend fun saveUserProfile(
         fullName: String,
         phoneNumberRaw: String,

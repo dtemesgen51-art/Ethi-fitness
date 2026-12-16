@@ -64,6 +64,8 @@ import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.WorkoutLog
+import com.example.ui.components.WeeklyReportCard
 import kotlin.math.roundToInt
 
 private data class EthioMealGuideItem(
@@ -88,6 +90,7 @@ fun DashboardScreen(
     subscriptionInfo: EffectiveSubscriptionInfo,
     mealsState: UiState<List<MealLog>>,
     recentMealsState: UiState<List<MealLog>>,
+    recentWorkoutsState: UiState<List<WorkoutLog>>,
     smartMealIdeasState: UiState<String>?,
     onOpenScanner: () -> Unit,
     onOpenWorkouts: () -> Unit,
@@ -95,12 +98,14 @@ fun DashboardScreen(
     onOpenUpgradeModal: (PlanTier) -> Unit,
     onAddWaterGlass: () -> Unit,
     onGenerateMealIdeas: () -> Unit,
-    onDeleteMeal: (String) -> Unit
+    onDeleteMeal: (String) -> Unit,
+    onNotifyMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
     val todayKey = EthioFitnessRules.todayDateKey()
     val todayMeals = (mealsState as? UiState.Success)?.data ?: emptyList()
     val recentMeals = (recentMealsState as? UiState.Success)?.data ?: emptyList()
+    val recentWorkouts = (recentWorkoutsState as? UiState.Success)?.data ?: emptyList()
 
     val consumedCalories = todayMeals.sumOf { it.calories }
     val remainingCalories = (profile.dailyCalorieGoal - consumedCalories).coerceAtLeast(0)
@@ -572,6 +577,17 @@ fun DashboardScreen(
                         }
                     }
                 }
+            }
+
+            // Weekly Calorie & Workout Summary Report Export (All tiers)
+            item {
+                WeeklyReportCard(
+                    strings = strings,
+                    profile = profile,
+                    recentMeals = recentMeals,
+                    recentWorkouts = recentWorkouts,
+                    onNotifyMessage = onNotifyMessage
+                )
             }
 
             // Today's Meals Log
