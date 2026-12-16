@@ -1,6 +1,6 @@
 {
   "name": "EthioFitness",
-  "description": "AI-powered fitness, nutrition, and calorie-tracking Android app with Google Sign-In, Telebirr subscription verification, Gemini Food Vision Scanner, tailored daily workouts, and a restricted Super-Admin dashboard.",
-  "requestFramePermissions": [],
+  "description": "Multilingual AI Calorie-Tracking, Nutrition & Fitness Android application powered by Firebase Auth, Cloud Firestore, and Gemini AI Logic.",
+  "requestFramePermissions": ["CAMERA"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

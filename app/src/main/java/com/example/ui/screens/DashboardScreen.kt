@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -18,16 +17,19 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Restaurant
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.WaterDrop
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -36,44 +38,77 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.core.EthioFitnessRules
+import com.example.core.EthioStrings
+import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
 import com.example.model.MealLog
+import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
 import kotlin.math.roundToInt
 
+private data class EthioMealGuideItem(
+    val name: String,
+    val portion: String,
+    val kcal: Int,
+    val proteinG: Int
+)
+
+private val ethiopianCalorieGuide = listOf(
+    EthioMealGuideItem("Injera + Shiro Wat", "1 Injera + 1.5 cups", 520, 18),
+    EthioMealGuideItem("Beef Tibs + Injera", "180g lean tibs", 450, 32),
+    EthioMealGuideItem("Beyaynetu Platter", "Mixed lentils & greens", 580, 21),
+    EthioMealGuideItem("Doro Wat + 1 Egg", "1 drumstick + sauce", 680, 34),
+    EthioMealGuideItem("Lean Kitfo + Ayib", "160g + cottage cheese", 610, 36)
+)
+
 @Composable
 fun DashboardScreen(
+    strings: LocalizedStrings,
     profile: UserProfile,
     subscriptionInfo: EffectiveSubscriptionInfo,
     mealsState: UiState<List<MealLog>>,
-    isSuperAdmin: Boolean,
+    recentMealsState: UiState<List<MealLog>>,
+    smartMealIdeasState: UiState<String>?,
     onOpenScanner: () -> Unit,
     onOpenWorkouts: () -> Unit,
-    onOpenUpgradeModal: () -> Unit,
-    onDeleteMeal: (String) -> Unit,
-    onOpenAdminPortal: () -> Unit
+    onOpenTrainer: () -> Unit,
+    onOpenUpgradeModal: (PlanTier) -> Unit,
+    onAddWaterGlass: () -> Unit,
+    onGenerateMealIdeas: () -> Unit,
+    onDeleteMeal: (String) -> Unit
 ) {
-    val meals = (mealsState as? UiState.Success)?.data ?: emptyList()
-    val consumedCalories = meals.sumOf { it.calories }
-    val totalProtein = meals.sumOf { it.proteinGrams }
-    val totalCarbs = meals.sumOf { it.carbsGrams }
-    val totalFats = meals.sumOf { it.fatsGrams }
-    val totalFiber = meals.sumOf { it.fiberGrams }
+    val context = LocalContext.current
+    val todayKey = EthioFitnessRules.todayDateKey()
+    val todayMeals = (mealsState as? UiState.Success)?.data ?: emptyList()
+    val recentMeals = (recentMealsState as? UiState.Success)?.data ?: emptyList()
+
+    val consumedCalories = todayMeals.sumOf { it.calories }
+    val remainingCalories = (profile.dailyCalorieGoal - consumedCalories).coerceAtLeast(0)
+    val proteinTotal = todayMeals.sumOf { it.proteinGrams }.roundToInt()
+    val carbsTotal = todayMeals.sumOf { it.carbsGrams }.roundToInt()
+    val fatsTotal = todayMeals.sumOf { it.fatsGrams }.roundToInt()
+    val fiberTotal = todayMeals.sumOf { it.fiberGrams }.roundToInt()
+    val glassesToday = if (profile.waterDateKey == todayKey) profile.waterGlassesToday.coerceAtLeast(0) else 0
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -86,6 +121,7 @@ fun DashboardScreen(
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
+            // Greeting + Tier Badge
             item {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -94,143 +130,453 @@ fun DashboardScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Selam, ${profile.fullName.substringBefore(" ")}",
-                            style = MaterialTheme.typography.headlineLarge
+                            text = "${strings.greetingPrefix}, ${profile.fullName.substringBefore(" ").ifBlank { "Athlete" }}",
+                            style = MaterialTheme.typography.headlineLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            text = "Goal: ${profile.fitnessGoal} • ${profile.activityLevel}",
+                            text = "${EthioStrings.goalDisplay(profile.fitnessGoal, strings)} • ${profile.dailyCalorieGoal} kcal",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
-                    SubscriptionBadgePill(
-                        subscriptionInfo = subscriptionInfo,
-                        onClick = onOpenUpgradeModal
-                    )
+                    TierStatusPill(subscriptionInfo = subscriptionInfo)
                 }
             }
 
-            // Admin Quick Shortcut if logged-in user is Super-Admin
-            if (isSuperAdmin) {
+            // Subscription Status Banner (when not active Premium)
+            if (!subscriptionInfo.isPaidActive || subscriptionInfo.planTier == PlanTier.ECONOMY) {
                 item {
+                    val bannerTitle = when {
+                        subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION -> strings.pendingBannerTitle
+                        subscriptionInfo.status == SubscriptionStatus.EXPIRED -> strings.expiredBannerTitle
+                        subscriptionInfo.planTier == PlanTier.ECONOMY -> "${strings.economyTierTitle} (${subscriptionInfo.daysRemaining}d)"
+                        else -> strings.freeBannerTitle
+                    }
+                    val bannerDesc = when {
+                        subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION -> strings.pendingBannerDesc
+                        subscriptionInfo.status == SubscriptionStatus.EXPIRED -> strings.expiredBannerDesc
+                        subscriptionInfo.planTier == PlanTier.ECONOMY ->
+                            "Scans left today: ${subscriptionInfo.scansRemainingToday}/${subscriptionInfo.dailyScanLimit}. Upgrade to Premium for Gym Workouts & Trainer AI."
+                        else -> strings.freeBannerDesc
+                    }
                     Surface(
-                        onClick = onOpenAdminPortal,
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(18.dp),
                         color = MaterialTheme.colorScheme.secondaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f))
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                .padding(14.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AdminPanelSettings,
-                                    contentDescription = "Admin Portal",
-                                    tint = MaterialTheme.colorScheme.secondary
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = bannerTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
                                 )
-                                Column {
-                                    Text(
-                                        text = "Super-Admin Root Portal",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer
-                                    )
-                                    Text(
-                                        text = "Manage Telebirr verifications & 30-day plans",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.8f)
-                                    )
-                                }
+                                Text(
+                                    text = bannerDesc,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.88f)
+                                )
                             }
-                            Text(
-                                text = "Open",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.secondary
-                            )
+                            Spacer(Modifier.width(10.dp))
+                            Button(
+                                onClick = {
+                                    onOpenUpgradeModal(
+                                        if (subscriptionInfo.planTier == PlanTier.ECONOMY) PlanTier.PREMIUM else PlanTier.PREMIUM
+                                    )
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = Color(0xFF1F1300)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("dashboard_upgrade_button")
+                            ) {
+                                Text(strings.upgradeNow, fontWeight = FontWeight.Bold)
+                            }
                         }
                     }
                 }
             }
 
-            // Subscription Lock / Pending / Upgrade Callout
-            if (!subscriptionInfo.isPremiumActive) {
-                item {
-                    UpgradeBannerCard(
-                        subscriptionInfo = subscriptionInfo,
-                        onUpgradeClick = onOpenUpgradeModal
-                    )
-                }
-            }
-
-            // Daily Calorie Progress Ring Card
+            // Calorie Ring + Macros + Streak Card
             item {
-                CalorieProgressRingCard(
-                    consumed = consumedCalories,
-                    goal = profile.dailyCalorieGoal,
-                    proteinG = totalProtein,
-                    carbsG = totalCarbs,
-                    fatsG = totalFats,
-                    fiberG = totalFiber,
-                    streak = profile.workoutStreak
-                )
-            }
-
-            // Quick Feature Actions (Gated with Premium badges when locked)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                Card(
+                    shape = RoundedCornerShape(24.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    FeatureQuickCard(
-                        title = "AI Food Scanner",
-                        subtitle = if (subscriptionInfo.isPremiumActive) "Snap meal photo" else "Upgrade to Premium",
-                        icon = Icons.Rounded.CameraAlt,
-                        isLocked = !subscriptionInfo.isPremiumActive,
-                        onClick = {
-                            if (subscriptionInfo.isPremiumActive) onOpenScanner() else onOpenUpgradeModal()
-                        },
+                    Column(
                         modifier = Modifier
-                            .weight(1f)
-                            .testTag("dashboard_scanner_card")
-                    )
-                    FeatureQuickCard(
-                        title = "Daily Workout",
-                        subtitle = if (subscriptionInfo.isPremiumActive) "${profile.workoutStreak}d streak" else "Upgrade to Premium",
-                        icon = Icons.Rounded.FitnessCenter,
-                        isLocked = !subscriptionInfo.isPremiumActive,
-                        onClick = {
-                            if (subscriptionInfo.isPremiumActive) onOpenWorkouts() else onOpenUpgradeModal()
-                        },
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("dashboard_workout_card")
-                    )
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            CalorieRingIndicator(
+                                consumed = consumedCalories,
+                                goal = profile.dailyCalorieGoal,
+                                modifier = Modifier.size(124.dp)
+                            )
+                            Spacer(Modifier.width(16.dp))
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                MetricLine(strings.dailyCalorieGoalLabel, "${profile.dailyCalorieGoal} kcal")
+                                MetricLine(strings.consumedLabel, "$consumedCalories kcal", MaterialTheme.colorScheme.primary)
+                                MetricLine(strings.remainingLabel, "$remainingCalories kcal")
+                                Surface(
+                                    color = MaterialTheme.colorScheme.secondaryContainer,
+                                    shape = RoundedCornerShape(50)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.LocalFireDepartment,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.secondary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Text(
+                                            text = "${profile.workoutStreak} ${strings.dayWorkoutStreak}",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = MaterialTheme.colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MacroChip(strings.proteinLabel, "${proteinTotal}g", Modifier.weight(1f))
+                            MacroChip(strings.carbsLabel, "${carbsTotal}g", Modifier.weight(1f))
+                            MacroChip(strings.fatsLabel, "${fatsTotal}g", Modifier.weight(1f))
+                            MacroChip(strings.fiberLabel, "${fiberTotal}g", Modifier.weight(1f))
+                        }
+                    }
                 }
             }
 
-            // Today's Logged Meals Header
+            // Daily Hydration Tracker (Available on all tiers)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
-                    Text(
-                        text = "Today's Meals",
-                        style = MaterialTheme.typography.titleLarge
-                    )
-                    Text(
-                        text = "${meals.size} logged",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.WaterDrop,
+                                    contentDescription = strings.hydrationTitle,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Column {
+                                    Text(strings.hydrationTitle, style = MaterialTheme.typography.titleMedium)
+                                    Text(
+                                        text = "$glassesToday / 8 ${strings.glassesUnit}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            OutlinedButton(
+                                onClick = onAddWaterGlass,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("add_water_glass_button")
+                            ) {
+                                Text(strings.addGlassBtn)
+                            }
+                        }
+                        LinearProgressIndicator(
+                            progress = { (glassesToday / 8f).coerceIn(0f, 1f) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                            strokeCap = StrokeCap.Round
+                        )
+                    }
                 }
+            }
+
+            // 3 Quick Actions (Scanner / Gym Workouts / Trainer AI)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.quickActionsTitle, style = MaterialTheme.typography.titleLarge)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        QuickActionCard(
+                            icon = Icons.Rounded.CameraAlt,
+                            title = strings.scannerCardTitle,
+                            subtitle = when {
+                                subscriptionInfo.canUseUnlimitedScans -> strings.unlimitedScans
+                                subscriptionInfo.canUseFoodScanner -> "${subscriptionInfo.scansRemainingToday}/${subscriptionInfo.dailyScanLimit}"
+                                else -> "Economy / Premium"
+                            },
+                            unlocked = subscriptionInfo.canUseFoodScanner,
+                            onClick = onOpenScanner,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quick_action_scanner")
+                        )
+                        QuickActionCard(
+                            icon = Icons.Rounded.FitnessCenter,
+                            title = strings.workoutsCardTitle,
+                            subtitle = if (subscriptionInfo.canUseGymWorkouts) "Active" else "Premium Only",
+                            unlocked = subscriptionInfo.canUseGymWorkouts,
+                            onClick = onOpenWorkouts,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quick_action_workouts")
+                        )
+                        QuickActionCard(
+                            icon = Icons.Rounded.AutoAwesome,
+                            title = strings.trainerCardTitle,
+                            subtitle = if (subscriptionInfo.canUseTrainerChatbot) "24/7 AI" else "Premium Only",
+                            unlocked = subscriptionInfo.canUseTrainerChatbot,
+                            onClick = onOpenTrainer,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("quick_action_trainer")
+                        )
+                    }
+                }
+            }
+
+            // Ethiopian Meal Quick Guide
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.ethioGuideTitle, style = MaterialTheme.typography.titleLarge)
+                    LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(ethiopianCalorieGuide) { item ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                modifier = Modifier.width(172.dp)
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = item.name,
+                                        style = MaterialTheme.typography.titleMedium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = item.portion,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${item.kcal} kcal • ${item.proteinG}g P",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Exclusive Premium Section: 7-Day Analytics, AI Meal Ideas, Share Daily Summary
+            item {
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(
+                        1.dp,
+                        if (subscriptionInfo.canUsePremiumInsights) {
+                            MaterialTheme.colorScheme.secondary.copy(alpha = 0.6f)
+                        } else {
+                            MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                        }
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (subscriptionInfo.canUsePremiumInsights) {
+                                        Icons.Rounded.WorkspacePremium
+                                    } else {
+                                        Icons.Rounded.Lock
+                                    },
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.secondary
+                                )
+                                Text(strings.premiumInsightsTitle, style = MaterialTheme.typography.titleLarge)
+                            }
+                        }
+
+                        if (!subscriptionInfo.canUsePremiumInsights) {
+                            Text(
+                                text = "Unlock 7-day calorie analytics, AI meal prep suggestions, and daily progress sharing on the Premium Monthly Plan.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Button(
+                                onClick = { onOpenUpgradeModal(PlanTier.PREMIUM) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = Color(0xFF1F1300)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Text(strings.choosePremium, fontWeight = FontWeight.Bold)
+                            }
+                        } else {
+                            val daysTracked = recentMeals.map { it.dateKey }.distinct().size.coerceAtLeast(1)
+                            val avgKcal = if (recentMeals.isEmpty()) 0 else recentMeals.sumOf { it.calories } / daysTracked
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                MacroChip(strings.avgDailyKcal, "$avgKcal kcal", Modifier.weight(1f))
+                                MacroChip(strings.meals7Days, "${recentMeals.size}", Modifier.weight(1f))
+                            }
+
+                            when (smartMealIdeasState) {
+                                is UiState.Loading -> {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                        Text("Generating meal ideas...", style = MaterialTheme.typography.bodyMedium)
+                                    }
+                                }
+                                is UiState.Success -> {
+                                    Surface(
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        shape = RoundedCornerShape(12.dp)
+                                    ) {
+                                        Column(modifier = Modifier.padding(12.dp)) {
+                                            Text(
+                                                text = strings.smartMealIdeasTitle,
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(Modifier.height(4.dp))
+                                            Text(
+                                                text = smartMealIdeasState.data,
+                                                style = MaterialTheme.typography.bodyMedium
+                                            )
+                                        }
+                                    }
+                                }
+                                is UiState.Error -> {
+                                    Text(
+                                        text = smartMealIdeasState.message,
+                                        color = MaterialTheme.colorScheme.error,
+                                        style = MaterialTheme.typography.bodyMedium
+                                    )
+                                }
+                                null -> Unit
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Button(
+                                    onClick = onGenerateMealIdeas,
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.AutoAwesome, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(strings.generateMealIdeasBtn, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                OutlinedButton(
+                                    onClick = {
+                                        val summary = "EthioFitness Daily Summary (${profile.fullName})\n" +
+                                            "Calories: $consumedCalories / ${profile.dailyCalorieGoal} kcal\n" +
+                                            "Macros: ${proteinTotal}g P • ${carbsTotal}g C • ${fatsTotal}g F\n" +
+                                            "Hydration: $glassesToday / 8 glasses\n" +
+                                            "Workout Streak: ${profile.workoutStreak} days"
+                                        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                            type = "text/plain"
+                                            putExtra(Intent.EXTRA_TEXT, summary)
+                                        }
+                                        context.startActivity(Intent.createChooser(shareIntent, strings.shareSummaryBtn))
+                                    },
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Share, contentDescription = strings.shareSummaryBtn, modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Today's Meals Log
+            item {
+                Text(strings.todaysMealsTitle, style = MaterialTheme.typography.titleLarge)
             }
 
             when (mealsState) {
@@ -239,7 +585,7 @@ fun DashboardScreen(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(24.dp),
+                                .padding(20.dp),
                             contentAlignment = Alignment.Center
                         ) {
                             CircularProgressIndicator()
@@ -249,8 +595,8 @@ fun DashboardScreen(
                 is UiState.Error -> {
                     item {
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.errorContainer
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            shape = RoundedCornerShape(14.dp)
                         ) {
                             Text(
                                 text = mealsState.message,
@@ -263,55 +609,38 @@ fun DashboardScreen(
                     }
                 }
                 is UiState.Success -> {
-                    if (meals.isEmpty()) {
+                    if (todayMeals.isEmpty()) {
                         item {
                             Surface(
-                                shape = RoundedCornerShape(20.dp),
+                                shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surface,
                                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
                             ) {
-                                Column(
+                                Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(24.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                        .padding(18.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Restaurant,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(36.dp)
+                                        tint = MaterialTheme.colorScheme.primary
                                     )
                                     Text(
-                                        text = "No meals logged today",
-                                        style = MaterialTheme.typography.titleMedium
-                                    )
-                                    Text(
-                                        text = if (subscriptionInfo.isPremiumActive) {
-                                            "Use AI Food Scanner to snap Injera, Shiro, Tibs, or any meal and track calories automatically."
-                                        } else {
-                                            "Upgrade to Premium via Telebirr to scan meals with Gemini Vision AI and track macros."
-                                        },
+                                        text = strings.noMealsYet,
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
-                                    Spacer(Modifier.height(4.dp))
-                                    Button(
-                                        onClick = {
-                                            if (subscriptionInfo.isPremiumActive) onOpenScanner() else onOpenUpgradeModal()
-                                        },
-                                        shape = RoundedCornerShape(12.dp)
-                                    ) {
-                                        Text(if (subscriptionInfo.isPremiumActive) "Scan First Meal" else "Upgrade to Premium")
-                                    }
                                 }
                             }
                         }
                     } else {
-                        items(meals, key = { it.id }) { meal ->
+                        items(todayMeals, key = { it.id }) { meal ->
                             MealLogCard(
                                 meal = meal,
+                                showMicronutrients = subscriptionInfo.canUsePremiumInsights,
                                 onDelete = { onDeleteMeal(meal.id) }
                             )
                         }
@@ -319,275 +648,89 @@ fun DashboardScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(76.dp)) }
         }
     }
 }
 
 @Composable
-fun SubscriptionBadgePill(
-    subscriptionInfo: EffectiveSubscriptionInfo,
-    onClick: () -> Unit
-) {
-    val (bg, fg, label) = when (subscriptionInfo.status) {
-        SubscriptionStatus.ACTIVE -> Triple(
-            MaterialTheme.colorScheme.primaryContainer,
-            MaterialTheme.colorScheme.primary,
+private fun TierStatusPill(subscriptionInfo: EffectiveSubscriptionInfo) {
+    val label = when {
+        subscriptionInfo.status == SubscriptionStatus.ACTIVE && subscriptionInfo.planTier == PlanTier.PREMIUM ->
             "PREMIUM • ${subscriptionInfo.daysRemaining}d"
-        )
-        SubscriptionStatus.PENDING_VERIFICATION -> Triple(
-            MaterialTheme.colorScheme.secondaryContainer,
-            MaterialTheme.colorScheme.secondary,
-            "PENDING"
-        )
-        SubscriptionStatus.EXPIRED -> Triple(
-            MaterialTheme.colorScheme.errorContainer,
-            MaterialTheme.colorScheme.error,
-            "EXPIRED"
-        )
-        SubscriptionStatus.FREE -> Triple(
-            MaterialTheme.colorScheme.secondaryContainer,
-            MaterialTheme.colorScheme.secondary,
-            "FREE TIER"
-        )
+        subscriptionInfo.status == SubscriptionStatus.ACTIVE && subscriptionInfo.planTier == PlanTier.ECONOMY ->
+            "ECONOMY • ${subscriptionInfo.daysRemaining}d"
+        subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION -> "PENDING"
+        subscriptionInfo.status == SubscriptionStatus.EXPIRED -> "EXPIRED"
+        else -> "FREE"
     }
-
+    val containerColor = when {
+        subscriptionInfo.status == SubscriptionStatus.ACTIVE && subscriptionInfo.planTier == PlanTier.PREMIUM ->
+            MaterialTheme.colorScheme.secondaryContainer
+        subscriptionInfo.status == SubscriptionStatus.ACTIVE && subscriptionInfo.planTier == PlanTier.ECONOMY ->
+            MaterialTheme.colorScheme.primaryContainer
+        subscriptionInfo.status == SubscriptionStatus.EXPIRED -> MaterialTheme.colorScheme.errorContainer
+        else -> MaterialTheme.colorScheme.surfaceVariant
+    }
+    val textColor = when {
+        subscriptionInfo.status == SubscriptionStatus.ACTIVE && subscriptionInfo.planTier == PlanTier.PREMIUM ->
+            MaterialTheme.colorScheme.onSecondaryContainer
+        subscriptionInfo.status == SubscriptionStatus.ACTIVE && subscriptionInfo.planTier == PlanTier.ECONOMY ->
+            MaterialTheme.colorScheme.onPrimaryContainer
+        subscriptionInfo.status == SubscriptionStatus.EXPIRED -> MaterialTheme.colorScheme.onErrorContainer
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
     Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(50),
-        color = bg,
-        border = BorderStroke(1.dp, fg.copy(alpha = 0.6f))
+        color = containerColor,
+        shape = RoundedCornerShape(50)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Rounded.WorkspacePremium,
-                contentDescription = label,
-                tint = fg,
-                modifier = Modifier.size(16.dp)
-            )
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = fg,
-                fontWeight = FontWeight.Bold
-            )
-        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = textColor,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        )
     }
 }
 
 @Composable
-private fun UpgradeBannerCard(
-    subscriptionInfo: EffectiveSubscriptionInfo,
-    onUpgradeClick: () -> Unit
-) {
-    val isPending = subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION
-    val isExpired = subscriptionInfo.status == SubscriptionStatus.EXPIRED
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            1.5.dp,
-            if (isExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-        )
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.WorkspacePremium,
-                    contentDescription = null,
-                    tint = if (isExpired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.secondary
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = when {
-                            isPending -> "Telebirr Verification Pending"
-                            isExpired -> "30-Day Premium Expired"
-                            else -> "Unlock EthioFitness Premium"
-                        },
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = when {
-                            isPending -> "Our team is verifying your screenshot on Telegram (@Ethiofitnesset)."
-                            isExpired -> "Your 30-day cycle ended. Renew via Telebirr to unlock AI Scanner & Workouts."
-                            else -> "Upgrade via Telebirr for AI Food Camera Scanning & Daily Workouts."
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-            }
-            OutlinedButton(
-                onClick = onUpgradeClick,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("dashboard_upgrade_button")
-            ) {
-                Text(if (isPending) "View Telebirr / Telegram Instructions" else "Upgrade to Premium")
-            }
-        }
-    }
-}
-
-@Composable
-private fun CalorieProgressRingCard(
+private fun CalorieRingIndicator(
     consumed: Int,
     goal: Int,
-    proteinG: Double,
-    carbsG: Double,
-    fatsG: Double,
-    fiberG: Double,
-    streak: Int
+    modifier: Modifier = Modifier
 ) {
-    val target = goal.coerceAtLeast(1)
-    val rawProgress = (consumed.toFloat() / target.toFloat()).coerceIn(0f, 1f)
-    val animatedSweep by animateFloatAsState(
-        targetValue = rawProgress * 360f,
-        animationSpec = tween(durationMillis = 650),
-        label = "calorie_sweep"
-    )
-    val remaining = (target - consumed).coerceAtLeast(0)
-    val primaryColor = MaterialTheme.colorScheme.primary
+    val safeGoal = goal.coerceAtLeast(1)
+    val sweepFraction = (consumed.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
+    val progressColor = if (consumed > safeGoal) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
 
-    Card(
-        shape = RoundedCornerShape(24.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Box(
-                    modifier = Modifier.size(136.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val stroke = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round)
-                        drawArc(
-                            color = trackColor,
-                            startAngle = -90f,
-                            sweepAngle = 360f,
-                            useCenter = false,
-                            style = stroke
-                        )
-                        drawArc(
-                            color = primaryColor,
-                            startAngle = -90f,
-                            sweepAngle = animatedSweep,
-                            useCenter = false,
-                            style = stroke
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(
-                            text = "$consumed",
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "/ $target kcal",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                Spacer(Modifier.width(16.dp))
-
-                Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Daily Calorie Ring",
-                        style = MaterialTheme.typography.titleMedium
-                    )
-                    Text(
-                        text = if (consumed <= target) "$remaining kcal remaining today" else "${consumed - target} kcal over target",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.LocalFireDepartment,
-                                contentDescription = "Workout Streak",
-                                tint = MaterialTheme.colorScheme.secondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "$streak Day Workout Streak",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                MacroSummaryPill("Protein", "${proteinG.roundToInt()}g", Modifier.weight(1f))
-                MacroSummaryPill("Carbs", "${carbsG.roundToInt()}g", Modifier.weight(1f))
-                MacroSummaryPill("Fats", "${fatsG.roundToInt()}g", Modifier.weight(1f))
-                MacroSummaryPill("Fiber", "${fiberG.roundToInt()}g", Modifier.weight(1f))
-            }
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val strokeWidth = 12.dp.toPx()
+            drawArc(
+                color = trackColor,
+                startAngle = 0f,
+                sweepAngle = 360f,
+                useCenter = false,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
+            drawArc(
+                color = progressColor,
+                startAngle = -90f,
+                sweepAngle = 360f * sweepFraction,
+                useCenter = false,
+                style = Stroke(width = strokeWidth, cap = StrokeCap.Round)
+            )
         }
-    }
-}
-
-@Composable
-private fun MacroSummaryPill(label: String, value: String, modifier: Modifier = Modifier) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant
-    ) {
-        Column(
-            modifier = Modifier.padding(vertical = 10.dp, horizontal = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = value,
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary
+                text = "$consumed",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = label,
+                text = "kcal",
                 style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -596,61 +739,93 @@ private fun MacroSummaryPill(label: String, value: String, modifier: Modifier = 
 }
 
 @Composable
-private fun FeatureQuickCard(
+private fun MetricLine(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Bold, color = valueColor)
+    }
+}
+
+@Composable
+private fun MacroChip(label: String, value: String, modifier: Modifier = Modifier) {
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(value, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+        }
+    }
+}
+
+@Composable
+private fun QuickActionCard(
+    icon: ImageVector,
     title: String,
     subtitle: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    isLocked: Boolean,
+    unlocked: Boolean,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Surface(
         onClick = onClick,
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(16.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             1.dp,
-            if (isLocked) MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f)
-            else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
-        )
+            if (unlocked) MaterialTheme.colorScheme.primary.copy(alpha = 0.4f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
+        modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+            modifier = Modifier.padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = if (isLocked) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.primaryContainer,
-                    modifier = Modifier.size(40.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = icon,
-                            contentDescription = title,
-                            tint = if (isLocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-                if (isLocked) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = title,
+                    tint = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(22.dp)
+                )
+                if (!unlocked) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
                         contentDescription = "Locked",
                         tint = MaterialTheme.colorScheme.secondary,
-                        modifier = Modifier.size(18.dp)
+                        modifier = Modifier.size(16.dp)
                     )
                 }
             }
-            Text(title, style = MaterialTheme.typography.titleMedium)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.labelMedium,
-                color = if (isLocked) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                color = if (unlocked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
@@ -659,10 +834,11 @@ private fun FeatureQuickCard(
 @Composable
 private fun MealLogCard(
     meal: MealLog,
+    showMicronutrients: Boolean,
     onDelete: () -> Unit
 ) {
     Card(
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(16.dp),
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
     ) {
         Row(
@@ -672,54 +848,35 @@ private fun MealLogCard(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = meal.foodName,
-                        style = MaterialTheme.typography.titleMedium,
-                        modifier = Modifier.weight(1f, fill = false)
-                    )
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(50)
-                    ) {
-                        Text(
-                            text = meal.mealType,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                        )
-                    }
-                }
+            Column(
+                modifier = Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Text(meal.foodName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text(
-                    text = "${meal.portionSize} • Score ${meal.healthScore}/10",
+                    text = "${meal.mealType} • ${meal.portionSize}",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Text(
-                    text = "P ${meal.proteinGrams.roundToInt()}g • C ${meal.carbsGrams.roundToInt()}g • F ${meal.fatsGrams.roundToInt()}g • Fib ${meal.fiberGrams.roundToInt()}g",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = "${meal.calories} kcal • ${meal.proteinGrams.roundToInt()}g P • ${meal.carbsGrams.roundToInt()}g C • ${meal.fatsGrams.roundToInt()}g F",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = MaterialTheme.colorScheme.primary
                 )
-            }
-
-            Column(horizontalAlignment = Alignment.End) {
-                Text(
-                    text = "${meal.calories} kcal",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    fontWeight = FontWeight.Bold
-                )
-                IconButton(onClick = onDelete) {
-                    Icon(
-                        imageVector = Icons.Rounded.DeleteOutline,
-                        contentDescription = "Delete meal",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                if (showMicronutrients && meal.micronutrients.isNotBlank()) {
+                    Text(
+                        text = meal.micronutrients,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.secondary
                     )
                 }
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Rounded.DeleteOutline,
+                    contentDescription = "Delete meal",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
         }
     }

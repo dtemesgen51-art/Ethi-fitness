@@ -21,7 +21,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
-import androidx.compose.material.icons.rounded.AdminPanelSettings
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
@@ -43,22 +44,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import com.example.core.AppLanguage
 import com.example.core.EthioFitnessRules
+import com.example.core.EthioStrings
+import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
+import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
 import com.example.model.UserProfile
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileAndSubscriptionScreen(
+    strings: LocalizedStrings,
+    currentLanguage: AppLanguage,
     profile: UserProfile,
     subscriptionInfo: EffectiveSubscriptionInfo,
-    isSuperAdmin: Boolean,
     isSaving: Boolean,
+    onLanguageSelected: (AppLanguage) -> Unit,
     onUpdateProfile: (
         fullName: String,
         phoneNumber: String,
@@ -67,10 +75,10 @@ fun ProfileAndSubscriptionScreen(
         weightKg: Double,
         heightCm: Double,
         fitnessGoal: String,
-        activityLevel: String
+        activityLevel: String,
+        preferredLanguage: AppLanguage
     ) -> Unit,
-    onOpenUpgradeModal: () -> Unit,
-    onOpenAdminPortal: () -> Unit,
+    onOpenUpgradeModal: (PlanTier) -> Unit,
     onSignOut: () -> Unit
 ) {
     var fullName by remember(profile.fullName) { mutableStateOf(profile.fullName) }
@@ -83,9 +91,9 @@ fun ProfileAndSubscriptionScreen(
     var activityLevel by remember(profile.activityLevel) { mutableStateOf(profile.activityLevel) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val genderOptions = listOf("Male", "Female", "Other")
-    val goalOptions = listOf("Weight Loss", "Muscle Gain", "Maintenance", "Endurance")
-    val activityOptions = listOf("Sedentary", "Moderate", "Active")
+    val genderOptions = listOf("Male", "Female")
+    val goalOptions = listOf("Weight Loss", "Muscle Gain", "Maintain Weight", "Endurance")
+    val activityOptions = listOf("Sedentary", "Lightly Active", "Moderately Active", "Very Active")
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -99,15 +107,15 @@ fun ProfileAndSubscriptionScreen(
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             item {
-                Text("Profile & Plan", style = MaterialTheme.typography.headlineLarge)
+                Text(strings.profileAndPlanTitle, style = MaterialTheme.typography.headlineLarge)
             }
 
-            // Subscription Card
+            // Current Status Card
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.55f))
                 ) {
                     Column(
                         modifier = Modifier
@@ -130,109 +138,106 @@ fun ProfileAndSubscriptionScreen(
                                     tint = MaterialTheme.colorScheme.secondary
                                 )
                                 Text(
-                                    text = subscriptionInfo.status.label,
+                                    text = "${subscriptionInfo.planTier.label} • ${subscriptionInfo.status.label}",
                                     style = MaterialTheme.typography.titleLarge,
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            if (subscriptionInfo.isPremiumActive) {
+                            if (subscriptionInfo.isPaidActive) {
                                 Text(
-                                    text = "${subscriptionInfo.daysRemaining} days left",
+                                    text = "${subscriptionInfo.daysRemaining}d left",
                                     style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.primary
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
                                 )
                             }
                         }
 
                         Text(
-                            text = when (subscriptionInfo.status) {
-                                SubscriptionStatus.ACTIVE ->
-                                    "Your 30-day Premium plan is active. Unlimited AI Food Scanning and Daily Workouts are unlocked."
-                                SubscriptionStatus.PENDING_VERIFICATION ->
-                                    "Payment verification is pending. Send your Telebirr screenshot to @Ethiofitnesset on Telegram."
-                                SubscriptionStatus.EXPIRED ->
-                                    "Your 30-day cycle has expired. Renew via Telebirr to restore Premium access."
-                                SubscriptionStatus.FREE ->
-                                    "Free Tier active (Calorie goal & profile). Upgrade via Telebirr to unlock AI Food Scanner & Workouts."
+                            text = when {
+                                subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.PREMIUM ->
+                                    "30-Day Premium active: Unlimited AI Food Scanner, Micronutrients, Gym Workouts, Trainer AI Chatbot & 7-Day Insights."
+                                subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.ECONOMY ->
+                                    "30-Day Economy active: AI Food Camera Scanner (${subscriptionInfo.scansRemainingToday}/${subscriptionInfo.dailyScanLimit} left today), Macros, Hydration & Ethiopian Calorie Guide."
+                                subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION ->
+                                    strings.pendingBannerDesc
+                                subscriptionInfo.status == SubscriptionStatus.EXPIRED ->
+                                    strings.expiredBannerDesc
+                                else ->
+                                    strings.freeBannerDesc
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-
-                        if (!subscriptionInfo.isPremiumActive) {
-                            Button(
-                                onClick = onOpenUpgradeModal,
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = MaterialTheme.colorScheme.secondary,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary
-                                ),
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("profile_upgrade_button")
-                            ) {
-                                Text(
-                                    if (subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION)
-                                        "View Telebirr & Telegram Instructions"
-                                    else "Upgrade to Premium via Telebirr"
-                                )
-                            }
-                        }
                     }
                 }
             }
 
-            // Super-Admin Root Portal Card (Only rendered for Super-Admin)
-            if (isSuperAdmin) {
-                item {
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer,
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AdminPanelSettings,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                                Text(
-                                    text = "Admin Root Portal (/admin-root-portal)",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer
-                                )
-                            }
-                            Text(
-                                text = "Restricted to verified Super-Admin (${profile.email}). Search users, review Telebirr requests, and activate/revoke 30-day plans.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer.copy(alpha = 0.85f)
-                            )
-                            Button(
-                                onClick = onOpenAdminPortal,
-                                shape = RoundedCornerShape(12.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(48.dp)
-                                    .testTag("open_admin_portal_button")
-                            ) {
-                                Text("Open Super-Admin Dashboard")
-                            }
-                        }
-                    }
+            // 3-Tier Pricing Comparison Section (Free / Economy / Premium)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(strings.comparePlansTitle, style = MaterialTheme.typography.titleLarge)
+
+                    // Free Tier Card
+                    TierComparisonCard(
+                        title = strings.freeTierTitle,
+                        subtitle = "Basic Start",
+                        isActive = subscriptionInfo.planTier == PlanTier.FREE && !subscriptionInfo.isPaidActive,
+                        accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        features = listOf(
+                            true to "Profile & Daily Calorie/Macro Target",
+                            true to "Daily Hydration Tracker",
+                            false to "AI Food Camera Scanner",
+                            false to "Gym Workouts & Trainer AI Chatbot"
+                        ),
+                        ctaText = null,
+                        onSelect = {}
+                    )
+
+                    // Economy Tier Card
+                    TierComparisonCard(
+                        title = strings.economyTierTitle,
+                        subtitle = strings.monthly30Days,
+                        isActive = subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.ECONOMY,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        features = listOf(
+                            true to "AI Food Camera Scanner (5 scans/day)",
+                            true to "Core Calorie & Macro Diary + Hydration",
+                            true to "Ethiopian Calorie Quick Guide",
+                            false to "No Gym Workouts",
+                            false to "No Gemini 'Trainer' Chatbot"
+                        ),
+                        ctaText = if (subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.ECONOMY) {
+                            strings.currentPlanBadge
+                        } else {
+                            strings.chooseEconomy
+                        },
+                        onSelect = { onOpenUpgradeModal(PlanTier.ECONOMY) }
+                    )
+
+                    // Premium Tier Card
+                    TierComparisonCard(
+                        title = strings.premiumTierTitle,
+                        subtitle = strings.monthly30Days,
+                        isActive = subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.PREMIUM,
+                        accentColor = MaterialTheme.colorScheme.secondary,
+                        features = listOf(
+                            true to "Unlimited AI Food Camera + Vitamins & Minerals",
+                            true to "Personalized Gym Workouts, Rest Timers & Streaks",
+                            true to "24/7 Gemini AI 'Trainer' Chatbot",
+                            true to "7-Day Analytics, Smart Meal Ideas & Progress Share"
+                        ),
+                        ctaText = if (subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.PREMIUM) {
+                            strings.currentPlanBadge
+                        } else {
+                            strings.choosePremium
+                        },
+                        onSelect = { onOpenUpgradeModal(PlanTier.PREMIUM) }
+                    )
                 }
             }
 
-            // Editable Health Profile
+            // Editable Health & Language Profile
             item {
                 Card(
                     shape = RoundedCornerShape(20.dp),
@@ -244,19 +249,30 @@ fun ProfileAndSubscriptionScreen(
                             .padding(18.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text("Health & Goal Settings", style = MaterialTheme.typography.titleLarge)
+                        Text(strings.healthSettingsTitle, style = MaterialTheme.typography.titleLarge)
+
+                        Text(strings.languageLabel, style = MaterialTheme.typography.labelLarge)
+                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AppLanguage.entries.forEach { lang ->
+                                FilterChip(
+                                    selected = currentLanguage == lang,
+                                    onClick = { onLanguageSelected(lang) },
+                                    label = { Text(lang.nativeLabel) }
+                                )
+                            }
+                        }
 
                         OutlinedTextField(
                             value = fullName,
                             onValueChange = { fullName = it },
-                            label = { Text("Full Name") },
+                            label = { Text(strings.fullNameLabel) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
                             value = phoneNumber,
                             onValueChange = { phoneNumber = it },
-                            label = { Text("Ethiopian Phone Number") },
+                            label = { Text(strings.phoneLabel) },
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
@@ -266,7 +282,7 @@ fun ProfileAndSubscriptionScreen(
                             onValueChange = {},
                             readOnly = true,
                             enabled = false,
-                            label = { Text("Google Email (Read-only)") },
+                            label = { Text(strings.emailLabel) },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -278,7 +294,7 @@ fun ProfileAndSubscriptionScreen(
                             OutlinedTextField(
                                 value = ageText,
                                 onValueChange = { ageText = it.filter { ch -> ch.isDigit() } },
-                                label = { Text("Age") },
+                                label = { Text(strings.ageLabel) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
@@ -286,7 +302,7 @@ fun ProfileAndSubscriptionScreen(
                             OutlinedTextField(
                                 value = weightText,
                                 onValueChange = { weightText = it },
-                                label = { Text("Weight (kg)") },
+                                label = { Text(strings.weightLabel) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
@@ -294,31 +310,46 @@ fun ProfileAndSubscriptionScreen(
                             OutlinedTextField(
                                 value = heightText,
                                 onValueChange = { heightText = it },
-                                label = { Text("Height (cm)") },
+                                label = { Text(strings.heightLabel) },
                                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 singleLine = true,
                                 modifier = Modifier.weight(1f)
                             )
                         }
 
-                        Text("Gender", style = MaterialTheme.typography.labelLarge)
+                        Text(strings.genderLabel, style = MaterialTheme.typography.labelLarge)
                         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             genderOptions.forEach { option ->
-                                FilterChip(selected = gender == option, onClick = { gender = option }, label = { Text(option) })
+                                val display = if (option == "Male") strings.genderMale else strings.genderFemale
+                                FilterChip(selected = gender == option, onClick = { gender = option }, label = { Text(display) })
                             }
                         }
 
-                        Text("Primary Fitness Goal", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.goalLabel, style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             goalOptions.forEach { option ->
-                                FilterChip(selected = fitnessGoal == option, onClick = { fitnessGoal = option }, label = { Text(option) })
+                                FilterChip(
+                                    selected = fitnessGoal == option,
+                                    onClick = { fitnessGoal = option },
+                                    label = { Text(EthioStrings.goalDisplay(option, strings)) }
+                                )
                             }
                         }
 
-                        Text("Activity Level", style = MaterialTheme.typography.labelLarge)
-                        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.activityLabel, style = MaterialTheme.typography.labelLarge)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
                             activityOptions.forEach { option ->
-                                FilterChip(selected = activityLevel == option, onClick = { activityLevel = option }, label = { Text(option) })
+                                FilterChip(
+                                    selected = activityLevel == option,
+                                    onClick = { activityLevel = option },
+                                    label = { Text(EthioStrings.activityDisplay(option, strings)) }
+                                )
                             }
                         }
 
@@ -339,7 +370,7 @@ fun ProfileAndSubscriptionScreen(
                                 validationError = when {
                                     fullName.trim().length < 2 -> "Full name must be at least 2 characters."
                                     !EthioFitnessRules.isValidEthiopianPhone(normalizedPhone) ->
-                                        "Invalid Ethiopian phone (09..., 07..., or +251...)."
+                                        "Invalid Ethiopian phone (09XXXXXXXX or +2519XXXXXXXX)."
                                     age == null || age !in 13..100 -> "Age must be 13-100."
                                     weight == null || weight !in 25.0..350.0 -> "Weight must be 25-350 kg."
                                     height == null || height !in 100.0..250.0 -> "Height must be 100-250 cm."
@@ -354,7 +385,8 @@ fun ProfileAndSubscriptionScreen(
                                         weight!!,
                                         height!!,
                                         fitnessGoal,
-                                        activityLevel
+                                        activityLevel,
+                                        currentLanguage
                                     )
                                 }
                             },
@@ -374,7 +406,7 @@ fun ProfileAndSubscriptionScreen(
                             } else {
                                 Icon(Icons.Rounded.Save, contentDescription = null)
                                 Spacer(Modifier.width(8.dp))
-                                Text("Save Profile Changes")
+                                Text(strings.saveProfileChanges)
                             }
                         }
                     }
@@ -393,11 +425,98 @@ fun ProfileAndSubscriptionScreen(
                 ) {
                     Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Sign Out")
+                    Text(strings.signOut)
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(72.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun TierComparisonCard(
+    title: String,
+    subtitle: String,
+    isActive: Boolean,
+    accentColor: Color,
+    features: List<Pair<Boolean, String>>,
+    ctaText: String?,
+    onSelect: () -> Unit
+) {
+    Card(
+        shape = RoundedCornerShape(18.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        border = BorderStroke(
+            width = if (isActive) 2.dp else 1.dp,
+            color = if (isActive) accentColor else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column {
+                    Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (isActive) {
+                    Surface(
+                        color = accentColor.copy(alpha = 0.16f),
+                        shape = RoundedCornerShape(50)
+                    ) {
+                        Text(
+                            text = "ACTIVE",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = accentColor,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+
+            features.forEach { (included, label) ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = if (included) Icons.Rounded.Check else Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = if (included) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = if (included) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            if (ctaText != null && !isActive) {
+                Button(
+                    onClick = onSelect,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accentColor,
+                        contentColor = if (accentColor == MaterialTheme.colorScheme.secondary) Color(0xFF1F1300) else Color.White
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text(ctaText, fontWeight = FontWeight.Bold)
+                }
+            }
         }
     }
 }

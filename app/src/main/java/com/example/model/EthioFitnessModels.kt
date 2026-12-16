@@ -6,24 +6,51 @@ import com.google.firebase.firestore.DocumentId
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
+enum class PlanTier(val wireValue: String, val label: String) {
+    FREE("free", "Free"),
+    ECONOMY("economy", "Economy"),
+    PREMIUM("premium", "Premium");
+
+    companion object {
+        fun fromRaw(raw: String?): PlanTier = when (raw?.lowercase()?.trim()) {
+            "economy" -> ECONOMY
+            "premium" -> PREMIUM
+            else -> FREE
+        }
+    }
+}
+
 enum class SubscriptionStatus(val wireValue: String, val label: String) {
-    FREE("free", "Free Tier"),
-    PENDING_VERIFICATION("pending_verification", "Pending Verification"),
-    ACTIVE("active", "Premium Active"),
+    FREE("free", "Free"),
+    PENDING_VERIFICATION("pending_verification", "Pending"),
+    ACTIVE("active", "Active"),
     EXPIRED("expired", "Expired");
 
     companion object {
-        fun fromRaw(raw: String?): SubscriptionStatus {
-            return entries.firstOrNull { it.wireValue == raw } ?: FREE
+        fun fromRaw(raw: String?): SubscriptionStatus = when (raw?.lowercase()?.trim()) {
+            "pending_verification" -> PENDING_VERIFICATION
+            "active" -> ACTIVE
+            "expired" -> EXPIRED
+            else -> FREE
         }
     }
 }
 
 data class EffectiveSubscriptionInfo(
+    val planTier: PlanTier,
     val status: SubscriptionStatus,
-    val isPremiumActive: Boolean,
+    val isPaidActive: Boolean,
+    val canUseFoodScanner: Boolean,
+    val canUseUnlimitedScans: Boolean,
+    val canUseGymWorkouts: Boolean,
+    val canUseTrainerChatbot: Boolean,
+    val canUsePremiumInsights: Boolean,
+    val scansUsedToday: Int,
+    val dailyScanLimit: Int,
+    val scansRemainingToday: Int,
     val daysRemaining: Int,
-    val isExpiredByDate: Boolean
+    val isExpiredByDate: Boolean,
+    val requestedPlanTier: PlanTier? = null
 )
 
 @Keep
@@ -39,12 +66,20 @@ data class UserProfile(
     val weightKg: Double = 70.0,
     val heightCm: Double = 175.0,
     val fitnessGoal: String = "Weight Loss",
-    val activityLevel: String = "Moderate",
-    val dailyCalorieGoal: Int = 2100,
+    val activityLevel: String = "Moderately Active",
+    val preferredLanguage: String = "en",
+    val dailyCalorieGoal: Int = 2200,
     val onboardingCompleted: Boolean = false,
+    val planTier: String = "free",
     val subscriptionStatus: String = "free",
+    val requestedPlanTier: String? = null,
     val subscriptionStartDate: Timestamp? = null,
     val subscriptionEndDate: Timestamp? = null,
+    val lastVerificationRequestAt: Timestamp? = null,
+    val dailyScanCount: Int = 0,
+    val dailyScanDateKey: String? = null,
+    val waterGlassesToday: Int = 0,
+    val waterDateKey: String? = null,
     val workoutStreak: Int = 0,
     val lastWorkoutDate: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
@@ -63,6 +98,7 @@ data class MealLog(
     val carbsGrams: Double = 0.0,
     val fatsGrams: Double = 0.0,
     val fiberGrams: Double = 0.0,
+    val micronutrients: String = "",
     val healthScore: Int = 7,
     val dietaryAdvice: String = "",
     val dateKey: String = "",
@@ -71,14 +107,25 @@ data class MealLog(
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
-@Keep
-@IgnoreExtraProperties
+data class FoodAnalysisResult(
+    val foodName: String,
+    val portionSize: String,
+    val calories: Int,
+    val proteinGrams: Double,
+    val carbsGrams: Double,
+    val fatsGrams: Double,
+    val fiberGrams: Double,
+    val micronutrients: String,
+    val healthScore: Int,
+    val dietaryAdvice: String
+)
+
 data class ExerciseItem(
     val id: String = "",
     val name: String = "",
     val targetMuscle: String = "",
     val sets: Int = 3,
-    val reps: String = "12",
+    val reps: String = "12 reps",
     val restSeconds: Int = 45
 ) {
     fun toMap(): Map<String, Any> = mapOf(
@@ -90,6 +137,12 @@ data class ExerciseItem(
         "restSeconds" to restSeconds
     )
 }
+
+data class GeneratedWorkoutRoutine(
+    val routineTitle: String,
+    val focusArea: String,
+    val exercises: List<ExerciseItem>
+)
 
 @Keep
 @IgnoreExtraProperties
@@ -107,14 +160,14 @@ data class WorkoutLog(
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
     fun parsedExercises(): List<ExerciseItem> {
-        return exercises.mapIndexed { index, raw ->
+        return exercises.mapIndexed { index, map ->
             ExerciseItem(
-                id = (raw["id"] as? String).takeUnless { it.isNullOrBlank() } ?: "ex_$index",
-                name = (raw["name"] as? String) ?: "Exercise ${index + 1}",
-                targetMuscle = (raw["targetMuscle"] as? String) ?: "Full Body",
-                sets = (raw["sets"] as? Number)?.toInt() ?: 3,
-                reps = (raw["reps"] as? String) ?: "12",
-                restSeconds = (raw["restSeconds"] as? Number)?.toInt() ?: 45
+                id = (map["id"] as? String).orEmpty().ifBlank { "ex_${index + 1}" },
+                name = (map["name"] as? String).orEmpty().ifBlank { "Exercise ${index + 1}" },
+                targetMuscle = (map["targetMuscle"] as? String).orEmpty().ifBlank { "Full Body" },
+                sets = (map["sets"] as? Number)?.toInt() ?: 3,
+                reps = (map["reps"] as? String).orEmpty().ifBlank { "12 reps" },
+                restSeconds = (map["restSeconds"] as? Number)?.toInt() ?: 45
             )
         }
     }
@@ -130,27 +183,16 @@ data class VerificationRequest(
     val phoneNumber: String = "",
     val paymentMethod: String = "Telebirr",
     val telebirrAccount: String = "0923242922",
+    val requestedPlanTier: String = "premium",
     val status: String = "pending_verification",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
-data class FoodAnalysisResult(
-    val foodName: String,
-    val portionSize: String,
-    val calories: Int,
-    val proteinGrams: Double,
-    val carbsGrams: Double,
-    val fatsGrams: Double,
-    val fiberGrams: Double,
-    val healthScore: Int,
-    val dietaryAdvice: String
-)
-
-data class GeneratedWorkoutRoutine(
-    val routineTitle: String,
-    val focusArea: String,
-    val exercises: List<ExerciseItem>
+data class TrainerChatMessage(
+    val id: String,
+    val isUser: Boolean,
+    val text: String
 )
 
 sealed interface UiState<out T> {

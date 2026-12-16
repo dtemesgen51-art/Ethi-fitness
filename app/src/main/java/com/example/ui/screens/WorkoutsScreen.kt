@@ -45,18 +45,19 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.EthioStrings
+import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
 import com.example.model.ExerciseItem
+import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
@@ -66,6 +67,7 @@ import kotlinx.coroutines.delay
 
 @Composable
 fun WorkoutsScreen(
+    strings: LocalizedStrings,
     profile: UserProfile,
     subscriptionInfo: EffectiveSubscriptionInfo,
     workoutState: UiState<WorkoutLog?>,
@@ -93,11 +95,11 @@ fun WorkoutsScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Daily Workouts",
+                            text = strings.workoutsTitle,
                             style = MaterialTheme.typography.headlineLarge
                         )
                         Text(
-                            text = "Tailored for ${profile.fitnessGoal} • ${profile.weightKg.toInt()}kg / ${profile.heightCm.toInt()}cm",
+                            text = "${EthioStrings.goalDisplay(profile.fitnessGoal, strings)} • ${profile.weightKg.toInt()}kg / ${profile.heightCm.toInt()}cm",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -113,12 +115,12 @@ fun WorkoutsScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.LocalFireDepartment,
-                                contentDescription = "Streak",
+                                contentDescription = strings.dayWorkoutStreak,
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "${profile.workoutStreak}d Streak",
+                                text = "${profile.workoutStreak} ${strings.dayWorkoutStreak}",
                                 style = MaterialTheme.typography.labelLarge,
                                 color = MaterialTheme.colorScheme.onSecondaryContainer
                             )
@@ -127,22 +129,31 @@ fun WorkoutsScreen(
                 }
             }
 
-            if (!subscriptionInfo.isPremiumActive) {
+            if (!subscriptionInfo.canUseGymWorkouts) {
                 item {
+                    val lockedDesc = when {
+                        subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION ->
+                            strings.pendingBannerDesc
+                        subscriptionInfo.planTier == PlanTier.ECONOMY ->
+                            strings.premiumOnlyWorkoutsEconomyDesc
+                        else ->
+                            strings.premiumOnlyWorkoutsFreeDesc
+                    }
                     PremiumFeatureLockedCard(
-                        title = "Personalized Daily Workouts",
-                        description = if (subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION) {
-                            "Your Telebirr verification is pending review. Custom workouts with sets, reps, rest timers, and streak tracking unlock once approved."
-                        } else {
-                            "Unlock AI-tailored workout routines adapted to your body metrics, fitness goal, and activity level."
-                        },
+                        title = strings.premiumOnlyWorkoutsTitle,
+                        description = lockedDesc,
                         imageResId = R.drawable.img_workout_hero,
                         isPending = subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION,
+                        ctaLabel = if (subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION) {
+                            strings.viewPlans
+                        } else {
+                            strings.choosePremium
+                        },
                         onUpgradeClick = onOpenUpgradeModal
                     )
                 }
             } else {
-                // Hero banner + generator trigger
+                // Hero banner + generator trigger (Premium Only)
                 item {
                     Card(
                         shape = RoundedCornerShape(24.dp),
@@ -156,7 +167,7 @@ fun WorkoutsScreen(
                             ) {
                                 Image(
                                     painter = painterResource(id = R.drawable.img_workout_hero),
-                                    contentDescription = "EthioFitness Workout Banner",
+                                    contentDescription = "EthioFitness Gym Workout Banner",
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -170,7 +181,7 @@ fun WorkoutsScreen(
                                         )
                                 )
                                 Text(
-                                    text = "Custom ${profile.fitnessGoal} Training",
+                                    text = EthioStrings.goalDisplay(profile.fitnessGoal, strings),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = Color.White,
                                     modifier = Modifier
@@ -204,7 +215,7 @@ fun WorkoutsScreen(
                                             strokeWidth = 2.dp
                                         )
                                         Spacer(Modifier.width(8.dp))
-                                        Text("Generating Personalized Routine...")
+                                        Text(strings.generatingWorkout)
                                     } else {
                                         Icon(
                                             imageVector = if (currentWorkout == null) Icons.Rounded.AutoAwesome else Icons.Rounded.Refresh,
@@ -212,8 +223,8 @@ fun WorkoutsScreen(
                                         )
                                         Spacer(Modifier.width(8.dp))
                                         Text(
-                                            if (currentWorkout == null) "Generate Today's AI Workout"
-                                            else "Regenerate Today's Routine"
+                                            if (currentWorkout == null) strings.generateWorkoutBtn
+                                            else strings.regenerateWorkoutBtn
                                         )
                                     }
                                 }
@@ -291,13 +302,8 @@ fun WorkoutsScreen(
                                             modifier = Modifier.size(36.dp)
                                         )
                                         Text(
-                                            text = "No workout generated for today yet",
+                                            text = strings.generateWorkoutBtn,
                                             style = MaterialTheme.typography.titleMedium
-                                        )
-                                        Text(
-                                            text = "Tap the button above to build a routine calibrated to your age, weight, height, and goal.",
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
                                 }
@@ -325,7 +331,7 @@ fun WorkoutsScreen(
                                                 style = MaterialTheme.typography.titleLarge
                                             )
                                             Text(
-                                                text = "${workout.focusArea} • ${workout.completedExerciseIds.size}/${workout.totalExercises} completed",
+                                                text = "${workout.focusArea} • ${workout.completedExerciseIds.size}/${workout.totalExercises}",
                                                 style = MaterialTheme.typography.bodyMedium,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                                             )
@@ -346,6 +352,7 @@ fun WorkoutsScreen(
                             items(exercises, key = { it.id }) { exercise ->
                                 val isDone = exercise.id in workout.completedExerciseIds
                                 ExerciseCard(
+                                    strings = strings,
                                     exercise = exercise,
                                     isDone = isDone,
                                     onToggleDone = { onToggleExercise(exercise.id, workout) }
@@ -356,13 +363,14 @@ fun WorkoutsScreen(
                 }
             }
 
-            item { Spacer(Modifier.height(16.dp)) }
+            item { Spacer(Modifier.height(72.dp)) }
         }
     }
 }
 
 @Composable
 private fun ExerciseCard(
+    strings: LocalizedStrings,
     exercise: ExerciseItem,
     isDone: Boolean,
     onToggleDone: () -> Unit
@@ -433,38 +441,32 @@ private fun ExerciseCard(
                 )
             }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+            OutlinedButton(
+                onClick = {
+                    if (timerRunning) {
+                        timerRunning = false
+                        remainingSeconds = exercise.restSeconds
+                    } else {
+                        remainingSeconds = exercise.restSeconds
+                        timerRunning = true
+                    }
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.height(48.dp)
             ) {
-                OutlinedButton(
-                    onClick = {
-                        if (timerRunning) {
-                            timerRunning = false
-                            remainingSeconds = exercise.restSeconds
-                        } else {
-                            remainingSeconds = exercise.restSeconds
-                            timerRunning = true
-                        }
-                    },
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier.height(48.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Timer,
-                        contentDescription = "Rest timer",
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = if (timerRunning) {
-                            "Resting: ${remainingSeconds}s (Tap to Reset)"
-                        } else {
-                            "Start ${exercise.restSeconds}s Rest Timer"
-                        }
-                    )
-                }
+                Icon(
+                    imageVector = Icons.Rounded.Timer,
+                    contentDescription = strings.restTimerStart,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = if (timerRunning) {
+                        "${strings.restingSeconds}: ${remainingSeconds}s"
+                    } else {
+                        "${strings.restTimerStart} (${exercise.restSeconds}s)"
+                    }
+                )
             }
         }
     }

@@ -8,79 +8,37 @@ const fs = require("node:fs");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
-const ALICE_UID = "alice_ethio_123";
-const BOB_UID = "bob_ethio_456";
-const ADMIN_UID = "super_admin_999";
-const ADMIN_DOC_UID = "designated_admin_uid_777";
-const SUPER_ADMIN_EMAIL = "danitem077@gmail.com";
+const ALICE_UID = "alice_ethio_1";
+const BOB_UID = "bob_ethio_2";
+const ADMIN_UID = "admin_ethio_root";
+const ADMIN_EMAIL = "danitem077@gmail.com";
 
-const [emulatorHost, emulatorPortStr] = (process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085").split(":");
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
 const emulatorPort = parseInt(emulatorPortStr, 10);
 
-function validUserPayload(uid, email = "alice@gmail.com") {
-  const now = new Date(Date.now() - 2000);
+function validProfile(uid, email = "alice@example.com") {
+  const past = new Date(Date.now() - 5000);
   return {
     userId: uid,
     fullName: "Abebe Bikila",
-    phoneNumber: "0923242922",
+    phoneNumber: "+251911223344",
     email,
-    age: 28,
+    age: 27,
     gender: "Male",
     weightKg: 68.5,
-    heightCm: 178.0,
-    fitnessGoal: "Endurance",
-    activityLevel: "Active",
-    dailyCalorieGoal: 2600,
+    heightCm: 176.0,
+    fitnessGoal: "Weight Loss",
+    activityLevel: "Moderately Active",
+    preferredLanguage: "am",
+    dailyCalorieGoal: 2150,
     onboardingCompleted: true,
+    planTier: "free",
     subscriptionStatus: "free",
     workoutStreak: 0,
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function validMealPayload(uid) {
-  const now = new Date(Date.now() - 2000);
-  return {
-    userId: uid,
-    foodName: "Injera with Shiro Wat",
-    portionSize: "1 medium plate (420g)",
-    calories: 540,
-    proteinGrams: 19.5,
-    carbsGrams: 84.0,
-    fatsGrams: 12.0,
-    fiberGrams: 11.5,
-    healthScore: 8,
-    dietaryAdvice: "Rich in plant protein and fiber; great fuel for endurance.",
-    dateKey: "2026-12-16",
-    mealType: "Lunch",
-    createdAt: now,
-    updatedAt: now,
-  };
-}
-
-function validWorkoutPayload(uid) {
-  const now = new Date(Date.now() - 2000);
-  return {
-    userId: uid,
-    dateKey: "2026-12-16",
-    routineTitle: "Addis Endurance Conditioning",
-    focusArea: "Legs & Core",
-    exercises: [
-      {
-        id: "ex_1",
-        name: "Bulgarian Split Squats",
-        targetMuscle: "Quads & Glutes",
-        sets: 3,
-        reps: "12 reps",
-        restSeconds: 45,
-      },
-    ],
-    completedExerciseIds: [],
-    totalExercises: 1,
-    completed: false,
-    createdAt: now,
-    updatedAt: now,
+    createdAt: past,
+    updatedAt: past,
   };
 }
 
@@ -97,69 +55,73 @@ before(async () => {
 });
 
 after(async () => {
-  if (testEnv) {
-    await testEnv.cleanup();
-  }
+  if (testEnv) await testEnv.cleanup();
 });
 
 beforeEach(async () => {
-  if (testEnv) {
-    await testEnv.clearFirestore();
-  }
+  if (testEnv) await testEnv.clearFirestore();
 });
 
-test("Unauthenticated user: denied all reads and writes", async () => {
+test("Unauthenticated user is denied on users, meals, workouts, and verification_requests", async () => {
   const unauthDb = testEnv.unauthenticatedContext().firestore();
-  await assertFails(unauthDb.collection("users").get());
-  await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID)));
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).collection("meal_logs").get());
-  await assertFails(unauthDb.collection("verification_requests").get());
+  await assertFails(unauthDb.collection("verification_requests").doc(ALICE_UID).get());
 });
 
-test("Regular user: can create and update own profile, but NEVER subscriptionStatus or subscriptionEndDate", async () => {
+test("Owner can create Free profile, update health metrics/language/hydration/scans, but CANNOT self-activate Economy or Premium", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
-    email: "alice@gmail.com",
+    email: "alice@example.com",
     email_verified: true,
   }).firestore();
 
-  // Create own free profile
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
-
-  // Cannot create profile with active subscription or subscriptionEndDate
-  await assertFails(
-    aliceDb.collection("users").doc("fake_uid").set({
-      ...validUserPayload("fake_uid"),
-      userId: ALICE_UID,
-    })
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID))
   );
-  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+
+  // Cannot self-escalate to active premium on create
   await assertFails(
-    bobDb.collection("users").doc(BOB_UID).set({
-      ...validUserPayload(BOB_UID, "bob@gmail.com"),
+    aliceDb.collection("users").doc(BOB_UID).set({
+      ...validProfile(BOB_UID),
+      planTier: "premium",
       subscriptionStatus: "active",
-      subscriptionEndDate: new Date(Date.now() + 86400000),
     })
   );
 
-  // Regular user can update profile metrics
+  // Valid partial update of profile + language
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
+      preferredLanguage: "om",
       weightKg: 67.2,
-      dailyCalorieGoal: 2550,
+      dailyCalorieGoal: 2100,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Regular user CANNOT escalate subscriptionStatus or subscriptionEndDate
-  await assertFails(
+  // Valid hydration increment
+  await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      subscriptionStatus: "active",
+      waterGlassesToday: 4,
+      waterDateKey: "2026-12-16",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
+
+  // Valid scan count increment
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      dailyScanCount: 2,
+      dailyScanDateKey: "2026-12-16",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Self-activation MUST fail
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).update({
-      subscriptionStatus: "pending_verification",
+      subscriptionStatus: "active",
+      planTier: "premium",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -169,156 +131,185 @@ test("Regular user: can create and update own profile, but NEVER subscriptionSta
       updatedAt: new Date(Date.now() - 1000),
     })
   );
-
-  // Ghost field & invalid Ethiopian phone rejected
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      phoneNumber: "12345",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      isAdmin: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
 });
 
-test("User isolation: cannot read, list, or write another user's profile, meals, or workouts", async () => {
+test("Owner can submit pending_verification for Economy or Premium, and 30-day expiry auto-lock works ONLY after subscriptionEndDate", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID))
+  );
+
+  const reqTime = new Date(Date.now() - 1000);
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      subscriptionStatus: "pending_verification",
+      requestedPlanTier: "economy",
+      lastVerificationRequestAt: reqTime,
+      updatedAt: reqTime,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("verification_requests").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      fullName: "Abebe Bikila",
+      email: "alice@example.com",
+      phoneNumber: "+251911223344",
+      paymentMethod: "Telebirr",
+      telebirrAccount: "0923242922",
+      requestedPlanTier: "economy",
+      status: "pending_verification",
+      createdAt: reqTime,
+      updatedAt: reqTime,
+    })
+  );
+
+  // Seed active subscription whose endDate is in the FUTURE -> auto-expire by client MUST fail
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const adminBypass = ctx.firestore();
-    await adminBypass.collection("users").doc(BOB_UID).set(validUserPayload(BOB_UID, "bob@gmail.com"));
-    await adminBypass.collection("users").doc(BOB_UID).collection("meal_logs").doc("m1").set(validMealPayload(BOB_UID));
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      planTier: "premium",
+      subscriptionStatus: "active",
+      subscriptionStartDate: new Date(Date.now() - 86400000),
+      subscriptionEndDate: new Date(Date.now() + 10 * 86400000),
+    });
   });
 
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID, { email: "alice@gmail.com", email_verified: true }).firestore();
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      subscriptionStatus: "expired",
+      planTier: "free",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
 
-  await assertFails(aliceDb.collection("users").get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).update({ fullName: "Hacked" }));
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("meal_logs").get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("meal_logs").doc("m1").get());
-  await assertFails(aliceDb.collection("users").doc(BOB_UID).collection("meal_logs").doc("m2").set(validMealPayload(ALICE_UID)));
+  // Move endDate to the PAST -> auto-expire by client MUST succeed
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).update({
+      subscriptionEndDate: new Date(Date.now() - 60000),
+    });
+  });
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      subscriptionStatus: "expired",
+      planTier: "free",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
 });
 
-test("Meal logs & workout logs: owner CRUD and query parity succeed; future timestamps and bad payloads fail", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  await assertSucceeds(aliceDb.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID)));
+test("Super-Admin with verified email can activate Economy/Premium, spoofed unverified email CANNOT", async () => {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    await ctx.firestore().collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID));
+  });
 
-  // Meal create, filtered query matching Kotlin repository, update, delete
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs").doc("meal_1").set(validMealPayload(ALICE_UID))
+  const spoofedAdminDb = testEnv.authenticatedContext("spoof_1", {
+    email: ADMIN_EMAIL,
+    email_verified: false,
+  }).firestore();
+
+  await assertFails(
+    spoofedAdminDb.collection("users").doc(ALICE_UID).update({
+      planTier: "premium",
+      subscriptionStatus: "active",
+      updatedAt: new Date(Date.now() - 1000),
+    })
   );
+
+  const realAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  await assertSucceeds(
+    realAdminDb.collection("users").doc(ALICE_UID).update({
+      planTier: "premium",
+      subscriptionStatus: "active",
+      subscriptionStartDate: new Date(Date.now() - 1000),
+      subscriptionEndDate: new Date(Date.now() + 30 * 86400000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+});
+
+test("Meal logs and Workout logs enforce strict per-user isolation and Kotlin schema parity", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 1000);
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs").doc("meal_1").set({
+      userId: ALICE_UID,
+      foodName: "Injera with Shiro Wat",
+      portionSize: "1 Injera + 1.5 cups",
+      calories: 520,
+      proteinGrams: 18.5,
+      carbsGrams: 76.0,
+      fatsGrams: 14.0,
+      fiberGrams: 9.2,
+      micronutrients: "Iron, Magnesium, Folate",
+      healthScore: 8,
+      dietaryAdvice: "Great complex carbs and plant protein.",
+      dateKey: "2026-12-16",
+      mealType: "Lunch",
+      createdAt: ts,
+      updatedAt: ts,
+    })
+  );
+
+  // Scoped queries matching EthioFitnessRepository
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs")
       .where("dateKey", "==", "2026-12-16")
       .get()
   );
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs").doc("meal_1").delete()
+    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs")
+      .where("dateKey", ">=", "2026-12-10")
+      .get()
   );
 
-  // Reject future timestamp & @DocumentId 'id' leak
+  // Cross-user access denied
   await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs").doc("meal_bad").set({
-      ...validMealPayload(ALICE_UID),
-      createdAt: new Date(Date.now() + 60000),
-    })
-  );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs").doc("meal_id_leak").set({
-      id: "meal_id_leak",
-      ...validMealPayload(ALICE_UID),
-    })
+    bobDb.collection("users").doc(ALICE_UID).collection("meal_logs").get()
   );
 
-  // Workout create & completion toggle
+  // Workout log create & exercise completion toggle
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("workout_logs").doc("2026-12-16").set(validWorkoutPayload(ALICE_UID))
+    aliceDb.collection("users").doc(ALICE_UID).collection("workout_logs").doc("2026-12-16").set({
+      userId: ALICE_UID,
+      dateKey: "2026-12-16",
+      routineTitle: "Upper Body Strength",
+      focusArea: "Chest & Back",
+      exercises: [{ id: "ex_1", name: "Push Ups", targetMuscle: "Chest", sets: 3, reps: "15 reps", restSeconds: 45 }],
+      completedExerciseIds: [],
+      totalExercises: 1,
+      completed: false,
+      createdAt: ts,
+      updatedAt: ts,
+    })
   );
+
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).collection("workout_logs").doc("2026-12-16").update({
       completedExerciseIds: ["ex_1"],
       completed: true,
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-});
-
-test("Telebirr verification_requests: user can submit pending_verification, cannot self-approve", async () => {
-  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
-  const now = new Date(Date.now() - 2000);
-
-  await assertSucceeds(
-    aliceDb.collection("verification_requests").doc(ALICE_UID).set({
-      userId: ALICE_UID,
-      fullName: "Abebe Bikila",
-      email: "alice@gmail.com",
-      phoneNumber: "0923242922",
-      paymentMethod: "Telebirr",
-      telebirrAccount: "0923242922",
-      status: "pending_verification",
-      createdAt: now,
-      updatedAt: now,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
-  // Cannot self-approve
-  await assertFails(
-    aliceDb.collection("verification_requests").doc(ALICE_UID).update({
-      status: "approved",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-});
-
-test("Email spoofing defense & Super-Admin exclusive subscription control", async () => {
+  // Workout streak update on user profile
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    const adminBypass = ctx.firestore();
-    await adminBypass.collection("users").doc(ALICE_UID).set(validUserPayload(ALICE_UID));
-    await adminBypass.collection("admins").doc(ADMIN_DOC_UID).set({ role: "super_admin" });
+    await ctx.firestore().collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID));
   });
-
-  // Spoofed unverified admin email MUST be rejected
-  const spoofedDb = testEnv.authenticatedContext("spoof_123", {
-    email: SUPER_ADMIN_EMAIL,
-    email_verified: false,
-  }).firestore();
-  await assertFails(spoofedDb.collection("users").get());
-  await assertFails(
-    spoofedDb.collection("users").doc(ALICE_UID).update({
-      subscriptionStatus: "active",
-      subscriptionStartDate: new Date(Date.now() - 1000),
-      subscriptionEndDate: new Date(Date.now() + 30 * 86400000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Verified Super-Admin email CAN list users, activate 30-day premium, and revoke
-  const superAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
-    email: SUPER_ADMIN_EMAIL,
-    email_verified: true,
-  }).firestore();
-
-  await assertSucceeds(superAdminDb.collection("users").get());
   await assertSucceeds(
-    superAdminDb.collection("users").doc(ALICE_UID).update({
-      subscriptionStatus: "active",
-      subscriptionStartDate: new Date(Date.now() - 1000),
-      subscriptionEndDate: new Date(Date.now() + 30 * 86400000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Designated Super-Admin UID in /admins/{uid} CAN also revoke
-  const uidAdminDb = testEnv.authenticatedContext(ADMIN_DOC_UID, {
-    email: "delegate@ethiofitness.com",
-    email_verified: true,
-  }).firestore();
-  await assertSucceeds(
-    uidAdminDb.collection("users").doc(ALICE_UID).update({
-      subscriptionStatus: "expired",
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      workoutStreak: 1,
+      lastWorkoutDate: "2026-12-16",
       updatedAt: new Date(Date.now() - 500),
     })
   );

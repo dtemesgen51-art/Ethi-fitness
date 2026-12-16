@@ -7,7 +7,14 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // --- Shared Security Helpers ---
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -20,54 +27,45 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null;
+    function isAdmin() {
+      return isSignedIn() && (
+        (request.auth.token.email == 'danitem077@gmail.com' && request.auth.token.email_verified == true) ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
     }
-
-    // Verified owner email check (zero DB reads; safe for list queries)
-    function isSuperAdminEmail() {
-      return isSignedIn() &&
-             request.auth.token.email == 'danitem077@gmail.com' &&
-             request.auth.token.email_verified == true;
-    }
-
-    // Super-Admin check supporting verified owner email OR designated /admins/{uid} document
-    function isSuperAdmin() {
-      return isSuperAdminEmail() ||
-             (isSignedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
-    // --- Entity Validation Blueprints ---
 
     function isValidUserProfile(data) {
-      return data.userId is string && isValidId(data.userId) &&
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
              data.phoneNumber is string && data.phoneNumber.size() >= 9 && data.phoneNumber.size() <= 20 &&
-             data.phoneNumber.matches('^(\\+251[79][0-9]{8}|0[79][0-9]{8})$') &&
-             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
              data.age is int && data.age >= 13 && data.age <= 100 &&
-             data.gender in ['Male', 'Female', 'Other'] &&
+             data.gender is string && data.gender in ['Male', 'Female'] &&
              data.weightKg is number && data.weightKg >= 25 && data.weightKg <= 350 &&
              data.heightCm is number && data.heightCm >= 100 && data.heightCm <= 250 &&
-             data.fitnessGoal in ['Weight Loss', 'Muscle Gain', 'Maintenance', 'Endurance'] &&
-             data.activityLevel in ['Sedentary', 'Moderate', 'Active'] &&
-             data.dailyCalorieGoal is int && data.dailyCalorieGoal >= 1000 && data.dailyCalorieGoal <= 6000 &&
+             data.fitnessGoal is string && data.fitnessGoal.size() >= 3 && data.fitnessGoal.size() <= 40 &&
+             data.activityLevel is string && data.activityLevel.size() >= 3 && data.activityLevel.size() <= 40 &&
+             (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage in ['en', 'am', 'om'])) &&
+             data.dailyCalorieGoal is int && data.dailyCalorieGoal >= 1200 && data.dailyCalorieGoal <= 5000 &&
              data.onboardingCompleted is bool &&
-             data.subscriptionStatus in ['free', 'pending_verification', 'active', 'expired'] &&
+             data.planTier is string && data.planTier in ['free', 'economy', 'premium'] &&
+             data.subscriptionStatus is string && data.subscriptionStatus in ['free', 'pending_verification', 'active', 'expired'] &&
+             (!('requestedPlanTier' in data) || (data.requestedPlanTier is string && data.requestedPlanTier in ['economy', 'premium'])) &&
              (!('subscriptionStartDate' in data) || data.subscriptionStartDate is timestamp) &&
              (!('subscriptionEndDate' in data) || data.subscriptionEndDate is timestamp) &&
-             data.workoutStreak is int && data.workoutStreak >= 0 && data.workoutStreak <= 36500 &&
+             (!('lastVerificationRequestAt' in data) || (data.lastVerificationRequestAt is timestamp && data.lastVerificationRequestAt <= request.time)) &&
+             (!('dailyScanCount' in data) || (data.dailyScanCount is int && data.dailyScanCount >= 0 && data.dailyScanCount <= 500)) &&
+             (!('dailyScanDateKey' in data) || (data.dailyScanDateKey is string && data.dailyScanDateKey.size() == 10)) &&
+             (!('waterGlassesToday' in data) || (data.waterGlassesToday is int && data.waterGlassesToday >= 0 && data.waterGlassesToday <= 40)) &&
+             (!('waterDateKey' in data) || (data.waterDateKey is string && data.waterDateKey.size() == 10)) &&
+             data.workoutStreak is int && data.workoutStreak >= 0 && data.workoutStreak <= 3650 &&
              (!('lastWorkoutDate' in data) || (data.lastWorkoutDate is string && data.lastWorkoutDate.size() <= 20)) &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.createdAt is timestamp &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidMealLog(data) {
-      return data.userId is string && isValidId(data.userId) &&
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.foodName is string && data.foodName.size() >= 1 && data.foodName.size() <= 120 &&
              data.portionSize is string && data.portionSize.size() >= 1 && data.portionSize.size() <= 100 &&
              data.calories is int && data.calories >= 0 && data.calories <= 5000 &&
@@ -75,237 +73,212 @@ service cloud.firestore {
              data.carbsGrams is number && data.carbsGrams >= 0 && data.carbsGrams <= 500 &&
              data.fatsGrams is number && data.fatsGrams >= 0 && data.fatsGrams <= 500 &&
              data.fiberGrams is number && data.fiberGrams >= 0 && data.fiberGrams <= 200 &&
+             (!('micronutrients' in data) || (data.micronutrients is string && data.micronutrients.size() <= 300)) &&
              data.healthScore is int && data.healthScore >= 1 && data.healthScore <= 10 &&
              data.dietaryAdvice is string && data.dietaryAdvice.size() >= 1 && data.dietaryAdvice.size() <= 600 &&
-             data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
-             data.mealType in ['Breakfast', 'Lunch', 'Dinner', 'Snack'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
+             data.mealType is string && data.mealType.size() >= 1 && data.mealType.size() <= 40 &&
+             data.createdAt is timestamp &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidWorkoutLog(data) {
-      return data.userId is string && isValidId(data.userId) &&
-             data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$') &&
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.dateKey is string && data.dateKey.size() == 10 &&
              data.routineTitle is string && data.routineTitle.size() >= 1 && data.routineTitle.size() <= 120 &&
              data.focusArea is string && data.focusArea.size() >= 1 && data.focusArea.size() <= 120 &&
              data.exercises is list && data.exercises.size() >= 1 && data.exercises.size() <= 30 &&
-             (data.exercises[0] is map) &&
              data.completedExerciseIds is list && data.completedExerciseIds.size() <= 30 &&
              (data.completedExerciseIds.size() == 0 || data.completedExerciseIds[0] is string) &&
              data.totalExercises is int && data.totalExercises >= 1 && data.totalExercises <= 30 &&
              data.completed is bool &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.createdAt is timestamp &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
     function isValidVerificationRequest(data) {
-      return data.userId is string && isValidId(data.userId) &&
-             data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
-             data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 80 &&
+             data.email is string && data.email.size() >= 3 && data.email.size() <= 160 &&
              data.phoneNumber is string && data.phoneNumber.size() >= 9 && data.phoneNumber.size() <= 20 &&
-             data.phoneNumber.matches('^(\\+251[79][0-9]{8}|0[79][0-9]{8})$') &&
-             data.paymentMethod == 'Telebirr' &&
-             data.telebirrAccount is string && data.telebirrAccount.size() >= 5 && data.telebirrAccount.size() <= 30 &&
-             data.status in ['pending_verification', 'approved', 'revoked'] &&
-             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.paymentMethod is string && data.paymentMethod == 'Telebirr' &&
+             data.telebirrAccount is string && data.telebirrAccount == '0923242922' &&
+             data.requestedPlanTier is string && data.requestedPlanTier in ['economy', 'premium'] &&
+             data.status is string && data.status in ['pending_verification', 'approved', 'rejected'] &&
+             data.createdAt is timestamp &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // --- Collection Rules ---
-
-    // Designated Super-Admin UID allowlist (read-own-marker only; client writes disabled)
-    match /admins/{adminUid} {
-      allow get: if isSignedIn() && isValidId(adminUid) && request.auth.uid == adminUid;
-      allow list, create, update, delete: if false;
-    }
-
-    // User Profiles & Subscription State
     match /users/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
-      allow list: if isSuperAdminEmail();
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
 
-      allow create: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       incoming().userId == request.auth.uid &&
+      // Users must initialize strictly as Free tier
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == userId &&
+                       incoming().planTier == 'free' &&
                        incoming().subscriptionStatus == 'free' &&
-                       !('subscriptionStartDate' in incoming()) &&
-                       !('subscriptionEndDate' in incoming()) &&
                        incoming().workoutStreak == 0 &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().keys().hasAll([
                          'userId', 'fullName', 'phoneNumber', 'email', 'age', 'gender',
                          'weightKg', 'heightCm', 'fitnessGoal', 'activityLevel',
-                         'dailyCalorieGoal', 'onboardingCompleted', 'subscriptionStatus',
-                         'workoutStreak', 'createdAt', 'updatedAt'
+                         'dailyCalorieGoal', 'onboardingCompleted', 'planTier',
+                         'subscriptionStatus', 'workoutStreak', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'fullName', 'phoneNumber', 'email', 'age', 'gender',
                          'weightKg', 'heightCm', 'fitnessGoal', 'activityLevel',
-                         'dailyCalorieGoal', 'onboardingCompleted', 'subscriptionStatus',
-                         'subscriptionStartDate', 'subscriptionEndDate',
-                         'workoutStreak', 'lastWorkoutDate', 'createdAt', 'updatedAt'
+                         'preferredLanguage', 'dailyCalorieGoal', 'onboardingCompleted',
+                         'planTier', 'subscriptionStatus', 'workoutStreak', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming());
 
-      allow update: if isSignedIn() &&
-                       isValidId(userId) &&
+      allow update: if isValidId(userId) &&
                        isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().keys().hasOnly([
-                         'userId', 'fullName', 'phoneNumber', 'email', 'age', 'gender',
-                         'weightKg', 'heightCm', 'fitnessGoal', 'activityLevel',
-                         'dailyCalorieGoal', 'onboardingCompleted', 'subscriptionStatus',
-                         'subscriptionStartDate', 'subscriptionEndDate',
-                         'workoutStreak', 'lastWorkoutDate', 'createdAt', 'updatedAt'
-                       ]) &&
-                       (
-                         // Tier 1 (Super-Admin Only): Can update subscriptionStatus, subscriptionStartDate, subscriptionEndDate
-                         (isSuperAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'subscriptionStatus', 'subscriptionStartDate', 'subscriptionEndDate', 'updatedAt'
-                          ])) ||
-                         // Tier 2 (Profile Owner): Can update profile & workout progress ONLY; subscription fields are strictly locked
-                         (request.auth.uid == userId &&
-                          incoming().subscriptionStatus == existing().subscriptionStatus &&
-                          (!('subscriptionStartDate' in existing())
-                            ? !('subscriptionStartDate' in incoming())
-                            : incoming().subscriptionStartDate == existing().subscriptionStartDate) &&
-                          (!('subscriptionEndDate' in existing())
-                            ? !('subscriptionEndDate' in incoming())
-                            : incoming().subscriptionEndDate == existing().subscriptionEndDate) &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'fullName', 'phoneNumber', 'age', 'gender', 'weightKg', 'heightCm',
-                            'fitnessGoal', 'activityLevel', 'dailyCalorieGoal', 'onboardingCompleted',
-                            'workoutStreak', 'lastWorkoutDate', 'updatedAt'
-                          ]))
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() || (
+                           isOwner(userId) && (
+                             // Action 1: Profile & language updates (cannot alter subscription fields)
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'fullName', 'phoneNumber', 'age', 'gender', 'weightKg', 'heightCm',
+                               'fitnessGoal', 'activityLevel', 'preferredLanguage', 'dailyCalorieGoal',
+                               'onboardingCompleted', 'updatedAt'
+                             ]) ||
+                             // Action 2: Daily hydration log
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'waterGlassesToday', 'waterDateKey', 'updatedAt'
+                             ]) ||
+                             // Action 3: Daily AI scan counter increment
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'dailyScanCount', 'dailyScanDateKey', 'updatedAt'
+                             ]) ||
+                             // Action 4: Workout streak update
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'workoutStreak', 'lastWorkoutDate', 'updatedAt'
+                             ]) ||
+                             // Action 5: Submit Telebirr pending verification request
+                             (
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'subscriptionStatus', 'requestedPlanTier', 'lastVerificationRequestAt', 'updatedAt'
+                               ]) &&
+                               incoming().subscriptionStatus == 'pending_verification' &&
+                               incoming().requestedPlanTier in ['economy', 'premium'] &&
+                               incoming().lastVerificationRequestAt is timestamp &&
+                               incoming().lastVerificationRequestAt <= request.time
+                             ) ||
+                             // Action 6: 30-day expiration auto-lock ONLY when subscriptionEndDate has passed
+                             (
+                               existing().subscriptionStatus == 'active' &&
+                               'subscriptionEndDate' in existing() &&
+                               existing().subscriptionEndDate is timestamp &&
+                               request.time > existing().subscriptionEndDate &&
+                               incoming().diff(existing()).affectedKeys().hasOnly([
+                                 'subscriptionStatus', 'planTier', 'updatedAt'
+                               ]) &&
+                               incoming().subscriptionStatus == 'expired' &&
+                               incoming().planTier == 'free'
+                             )
+                           )
+                         )
                        );
 
-      allow delete: if isSignedIn() && isValidId(userId) && isSuperAdmin();
+      allow delete: if false;
 
-      // User-scoped Meal Logs
       match /meal_logs/{mealId} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(mealId) && (request.auth.uid == userId || isSuperAdmin());
-        allow list: if isSignedIn() && (request.auth.uid == userId || isSuperAdminEmail());
-
-        allow create: if isSignedIn() &&
-                         isValidId(userId) &&
-                         isValidId(mealId) &&
-                         request.auth.uid == userId &&
-                         incoming().userId == request.auth.uid &&
+        allow get: if isValidId(userId) && isValidId(mealId) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(mealId) &&
+                         isOwner(userId) &&
+                         incoming().userId == userId &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().keys().hasAll([
-                           'userId', 'foodName', 'portionSize', 'calories',
-                           'proteinGrams', 'carbsGrams', 'fatsGrams', 'fiberGrams',
-                           'healthScore', 'dietaryAdvice', 'dateKey', 'mealType',
-                           'createdAt', 'updatedAt'
+                           'userId', 'foodName', 'portionSize', 'calories', 'proteinGrams',
+                           'carbsGrams', 'fatsGrams', 'fiberGrams', 'healthScore',
+                           'dietaryAdvice', 'dateKey', 'mealType', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'foodName', 'portionSize', 'calories',
-                           'proteinGrams', 'carbsGrams', 'fatsGrams', 'fiberGrams',
-                           'healthScore', 'dietaryAdvice', 'dateKey', 'mealType',
-                           'createdAt', 'updatedAt'
+                           'userId', 'foodName', 'portionSize', 'calories', 'proteinGrams',
+                           'carbsGrams', 'fatsGrams', 'fiberGrams', 'micronutrients', 'healthScore',
+                           'dietaryAdvice', 'dateKey', 'mealType', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidMealLog(incoming());
-
-        allow update: if isSignedIn() &&
-                         isValidId(userId) &&
-                         isValidId(mealId) &&
-                         isValidMealLog(incoming()) &&
-                         request.auth.uid == userId &&
-                         incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'foodName', 'portionSize', 'calories',
-                           'proteinGrams', 'carbsGrams', 'fatsGrams', 'fiberGrams',
-                           'healthScore', 'dietaryAdvice', 'dateKey', 'mealType', 'updatedAt'
-                         ]);
-
-        allow delete: if isSignedIn() && isValidId(userId) && isValidId(mealId) && (request.auth.uid == userId || isSuperAdmin());
+        allow update: if false;
+        allow delete: if isValidId(userId) && isValidId(mealId) && isOwner(userId);
       }
 
-      // User-scoped Daily Workout Logs
       match /workout_logs/{dateKey} {
-        allow get: if isSignedIn() && isValidId(userId) && isValidId(dateKey) && (request.auth.uid == userId || isSuperAdmin());
-        allow list: if isSignedIn() && (request.auth.uid == userId || isSuperAdminEmail());
-
-        allow create: if isSignedIn() &&
-                         isValidId(userId) &&
-                         isValidId(dateKey) &&
-                         request.auth.uid == userId &&
-                         incoming().userId == request.auth.uid &&
+        allow get: if isValidId(userId) && isValidId(dateKey) && (isOwner(userId) || isAdmin());
+        allow list: if isOwner(userId) || isAdmin();
+        allow create: if isValidId(userId) && isValidId(dateKey) &&
+                         isOwner(userId) &&
+                         incoming().userId == userId &&
                          incoming().dateKey == dateKey &&
+                         incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                          incoming().keys().hasAll([
-                           'userId', 'dateKey', 'routineTitle', 'focusArea',
-                           'exercises', 'completedExerciseIds', 'totalExercises',
-                           'completed', 'createdAt', 'updatedAt'
+                           'userId', 'dateKey', 'routineTitle', 'focusArea', 'exercises',
+                           'completedExerciseIds', 'totalExercises', 'completed', 'createdAt', 'updatedAt'
                          ]) &&
                          incoming().keys().hasOnly([
-                           'userId', 'dateKey', 'routineTitle', 'focusArea',
-                           'exercises', 'completedExerciseIds', 'totalExercises',
-                           'completed', 'createdAt', 'updatedAt'
+                           'userId', 'dateKey', 'routineTitle', 'focusArea', 'exercises',
+                           'completedExerciseIds', 'totalExercises', 'completed', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidWorkoutLog(incoming());
-
-        allow update: if isSignedIn() &&
-                         isValidId(userId) &&
-                         isValidId(dateKey) &&
-                         isValidWorkoutLog(incoming()) &&
-                         request.auth.uid == userId &&
+        allow update: if isValidId(userId) && isValidId(dateKey) &&
+                         isOwner(userId) &&
                          incoming().userId == existing().userId &&
                          incoming().dateKey == existing().dateKey &&
                          incoming().createdAt == existing().createdAt &&
+                         isValidWorkoutLog(incoming()) &&
                          incoming().diff(existing()).affectedKeys().hasOnly([
-                           'routineTitle', 'focusArea', 'exercises',
-                           'completedExerciseIds', 'totalExercises', 'completed', 'updatedAt'
+                           'routineTitle', 'focusArea', 'exercises', 'completedExerciseIds',
+                           'totalExercises', 'completed', 'updatedAt'
                          ]);
-
-        allow delete: if isSignedIn() && isValidId(userId) && isValidId(dateKey) && (request.auth.uid == userId || isSuperAdmin());
+        allow delete: if isValidId(userId) && isValidId(dateKey) && isOwner(userId);
       }
     }
 
-    // Telebirr Manual Verification Requests (User submits pending_verification; Admin reviews)
     match /verification_requests/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isSuperAdmin());
-      allow list: if isSuperAdminEmail();
-
-      allow create: if isSignedIn() &&
-                       isValidId(userId) &&
-                       request.auth.uid == userId &&
-                       incoming().userId == request.auth.uid &&
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().userId == userId &&
                        incoming().status == 'pending_verification' &&
+                       incoming().requestedPlanTier in ['economy', 'premium'] &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
                        incoming().keys().hasAll([
-                         'userId', 'fullName', 'email', 'phoneNumber',
-                         'paymentMethod', 'telebirrAccount', 'status',
-                         'createdAt', 'updatedAt'
+                         'userId', 'fullName', 'email', 'phoneNumber', 'paymentMethod',
+                         'telebirrAccount', 'requestedPlanTier', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        incoming().keys().hasOnly([
-                         'userId', 'fullName', 'email', 'phoneNumber',
-                         'paymentMethod', 'telebirrAccount', 'status',
-                         'createdAt', 'updatedAt'
+                         'userId', 'fullName', 'email', 'phoneNumber', 'paymentMethod',
+                         'telebirrAccount', 'requestedPlanTier', 'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidVerificationRequest(incoming());
-
-      allow update: if isSignedIn() &&
-                       isValidId(userId) &&
+      allow update: if isValidId(userId) &&
                        isValidVerificationRequest(incoming()) &&
                        incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().keys().hasOnly([
-                         'userId', 'fullName', 'email', 'phoneNumber',
-                         'paymentMethod', 'telebirrAccount', 'status',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       (
-                         (isSuperAdmin() &&
-                          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
-                         (request.auth.uid == userId &&
-                          incoming().status == 'pending_verification' &&
-                          incoming().diff(existing()).affectedKeys().hasOnly([
-                            'fullName', 'phoneNumber', 'status', 'updatedAt'
-                          ]))
+                       incoming().email == existing().email &&
+                       incoming().createdAt == existing().createdAt && (
+                         isAdmin() || (
+                           isOwner(userId) &&
+                           incoming().status == 'pending_verification' &&
+                           incoming().requestedPlanTier in ['economy', 'premium'] &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'fullName', 'phoneNumber', 'requestedPlanTier', 'status', 'updatedAt'
+                           ])
+                         )
                        );
+      allow delete: if false;
+    }
 
-      allow delete: if isSignedIn() && isValidId(userId) && isSuperAdmin();
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list, write: if false;
     }
   }
 }

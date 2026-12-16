@@ -27,7 +27,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Email
-import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material3.Button
@@ -48,20 +47,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import com.example.R
+import com.example.core.AppLanguage
 import com.example.core.EthioFitnessRules
+import com.example.core.EthioStrings
+import com.example.core.LocalizedStrings
+import com.example.ui.components.AppTopBrandBar
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun OnboardingScreen(
     initialFullName: String,
     email: String,
+    currentLanguage: AppLanguage,
+    strings: LocalizedStrings,
     isSaving: Boolean,
+    onLanguageSelected: (AppLanguage) -> Unit,
     onSubmitProfile: (
         fullName: String,
         phoneNumber: String,
@@ -70,7 +75,8 @@ fun OnboardingScreen(
         weightKg: Double,
         heightCm: Double,
         fitnessGoal: String,
-        activityLevel: String
+        activityLevel: String,
+        preferredLanguage: AppLanguage
     ) -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -81,12 +87,12 @@ fun OnboardingScreen(
     var heightText by remember { mutableStateOf("175") }
     var gender by remember { mutableStateOf("Male") }
     var fitnessGoal by remember { mutableStateOf("Weight Loss") }
-    var activityLevel by remember { mutableStateOf("Moderate") }
+    var activityLevel by remember { mutableStateOf("Moderately Active") }
     var validationError by remember { mutableStateOf<String?>(null) }
 
-    val genderOptions = listOf("Male", "Female", "Other")
-    val goalOptions = listOf("Weight Loss", "Muscle Gain", "Maintenance", "Endurance")
-    val activityOptions = listOf("Sedentary", "Moderate", "Active")
+    val genderOptions = listOf("Male", "Female")
+    val goalOptions = listOf("Weight Loss", "Muscle Gain", "Maintain Weight", "Endurance")
+    val activityOptions = listOf("Sedentary", "Lightly Active", "Moderately Active", "Very Active")
 
     val previewCalories = remember(ageText, gender, weightText, heightText, activityLevel, fitnessGoal) {
         val age = ageText.toIntOrNull()?.coerceIn(13, 100) ?: 26
@@ -95,7 +101,7 @@ fun OnboardingScreen(
         EthioFitnessRules.calculateDailyCalorieGoal(age, gender, weight, height, activityLevel, fitnessGoal)
     }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
@@ -103,305 +109,311 @@ fun OnboardingScreen(
             .navigationBarsPadding()
             .imePadding()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .verticalScroll(rememberScrollState())
-                .padding(20.dp)
-                .widthIn(max = 600.dp)
-                .align(Alignment.TopCenter),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    modifier = Modifier.weight(1f)
-                ) {
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.size(44.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Rounded.FitnessCenter,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                    }
-                    Column {
-                        Text(
-                            text = stringResource(R.string.onboarding_title),
-                            style = MaterialTheme.typography.headlineMedium
-                        )
-                    }
-                }
+        AppTopBrandBar(
+            currentLanguage = currentLanguage,
+            onLanguageSelected = onLanguageSelected,
+            trailingContent = {
                 IconButton(
                     onClick = onSignOut,
                     modifier = Modifier.testTag("onboarding_sign_out_button")
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.Logout,
-                        contentDescription = "Sign out"
+                        contentDescription = strings.signOut,
+                        tint = Color.White
                     )
                 }
             }
+        )
 
-            Text(
-                text = stringResource(R.string.onboarding_subtitle),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            // Live Calorie Goal Preview
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
+        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp)
+                    .widthIn(max = 600.dp)
+                    .align(Alignment.TopCenter),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Text(
+                    text = strings.onboardingTitle,
+                    style = MaterialTheme.typography.headlineMedium
+                )
+                Text(
+                    text = strings.onboardingSubtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+
+                // Live Calorie Goal Preview
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f))
                 ) {
                     Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Bolt,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary
-                        )
-                        Column {
-                            Text(
-                                text = "Estimated Daily Target",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Bolt,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
                             )
-                            Text(
-                                text = "$fitnessGoal • $activityLevel",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.8f)
+                            Column {
+                                Text(
+                                    text = strings.estimatedDailyTarget,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "${EthioStrings.goalDisplay(fitnessGoal, strings)} • ${EthioStrings.activityDisplay(activityLevel, strings)}",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        Text(
+                            text = "$previewCalories kcal",
+                            style = MaterialTheme.typography.headlineMedium,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                // Preferred Language Selection
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.languageLabel, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        AppLanguage.entries.forEach { lang ->
+                            FilterChip(
+                                selected = currentLanguage == lang,
+                                onClick = { onLanguageSelected(lang) },
+                                label = { Text(lang.nativeLabel) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
                             )
                         }
                     }
-                    Text(
-                        text = "$previewCalories kcal",
-                        style = MaterialTheme.typography.headlineMedium,
-                        color = MaterialTheme.colorScheme.primary,
-                        fontWeight = FontWeight.Bold
-                    )
                 }
-            }
 
-            OutlinedTextField(
-                value = fullName,
-                onValueChange = { fullName = it },
-                label = { Text("Full Name *") },
-                leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_full_name_input")
-            )
-
-            OutlinedTextField(
-                value = phoneNumber,
-                onValueChange = { phoneNumber = it },
-                label = { Text("Ethiopian Phone Number *") },
-                placeholder = { Text("0912345678 or +251912345678") },
-                leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_phone_input")
-            )
-
-            OutlinedTextField(
-                value = email,
-                onValueChange = {},
-                readOnly = true,
-                enabled = false,
-                label = { Text("Email Address (Google Auth)") },
-                leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("onboarding_email_input")
-            )
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
                 OutlinedTextField(
-                    value = ageText,
-                    onValueChange = { ageText = it.filter { ch -> ch.isDigit() } },
-                    label = { Text("Age *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    value = fullName,
+                    onValueChange = { fullName = it },
+                    label = { Text(strings.fullNameLabel) },
+                    leadingIcon = { Icon(Icons.Rounded.Person, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("onboarding_age_input")
+                        .fillMaxWidth()
+                        .testTag("onboarding_full_name_input")
                 )
+
                 OutlinedTextField(
-                    value = weightText,
-                    onValueChange = { weightText = it },
-                    label = { Text("Weight (kg) *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    value = phoneNumber,
+                    onValueChange = { phoneNumber = it },
+                    label = { Text(strings.phoneLabel) },
+                    placeholder = { Text("0912345678 or +251912345678") },
+                    leadingIcon = { Icon(Icons.Rounded.Phone, contentDescription = null) },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
                     singleLine = true,
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("onboarding_weight_input")
+                        .fillMaxWidth()
+                        .testTag("onboarding_phone_input")
                 )
+
                 OutlinedTextField(
-                    value = heightText,
-                    onValueChange = { heightText = it },
-                    label = { Text("Height (cm) *") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                    value = email,
+                    onValueChange = {},
+                    readOnly = true,
+                    enabled = false,
+                    label = { Text(strings.emailLabel) },
+                    leadingIcon = { Icon(Icons.Rounded.Email, contentDescription = null) },
                     singleLine = true,
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("onboarding_height_input")
+                        .fillMaxWidth()
+                        .testTag("onboarding_email_input")
                 )
-            }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Gender", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    genderOptions.forEach { option ->
-                        FilterChip(
-                            selected = gender == option,
-                            onClick = { gender = option },
-                            label = { Text(option) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Primary Fitness Goal", style = MaterialTheme.typography.titleMedium)
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    goalOptions.forEach { option ->
-                        FilterChip(
-                            selected = fitnessGoal == option,
-                            onClick = { fitnessGoal = option },
-                            label = { Text(option) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-                }
-            }
-
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Activity Level", style = MaterialTheme.typography.titleMedium)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    activityOptions.forEach { option ->
-                        FilterChip(
-                            selected = activityLevel == option,
-                            onClick = { activityLevel = option },
-                            label = { Text(option) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        )
-                    }
-                }
-            }
-
-            if (validationError != null) {
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.errorContainer
-                ) {
-                    Text(
-                        text = validationError.orEmpty(),
-                        color = MaterialTheme.colorScheme.onErrorContainer,
-                        style = MaterialTheme.typography.bodyMedium,
+                    OutlinedTextField(
+                        value = ageText,
+                        onValueChange = { ageText = it.filter { ch -> ch.isDigit() } },
+                        label = { Text(strings.ageLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp)
+                            .weight(1f)
+                            .testTag("onboarding_age_input")
+                    )
+                    OutlinedTextField(
+                        value = weightText,
+                        onValueChange = { weightText = it },
+                        label = { Text(strings.weightLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("onboarding_weight_input")
+                    )
+                    OutlinedTextField(
+                        value = heightText,
+                        onValueChange = { heightText = it },
+                        label = { Text(strings.heightLabel) },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("onboarding_height_input")
                     )
                 }
-            }
 
-            Button(
-                onClick = {
-                    val trimmedName = fullName.trim()
-                    val normalizedPhone = EthioFitnessRules.normalizePhoneNumber(phoneNumber)
-                    val age = ageText.toIntOrNull()
-                    val weight = weightText.toDoubleOrNull()
-                    val height = heightText.toDoubleOrNull()
-
-                    validationError = when {
-                        trimmedName.length < 2 -> "Please enter your full name (at least 2 characters)."
-                        !EthioFitnessRules.isValidEthiopianPhone(normalizedPhone) ->
-                            "Please enter a valid Ethiopian phone number (e.g. 0923242922 or +251923242922)."
-                        age == null || age !in 13..100 -> "Age must be between 13 and 100."
-                        weight == null || weight !in 25.0..350.0 -> "Weight must be between 25 and 350 kg."
-                        height == null || height !in 100.0..250.0 -> "Height must be between 100 and 250 cm."
-                        else -> null
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.genderLabel, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        genderOptions.forEach { option ->
+                            val display = if (option == "Male") strings.genderMale else strings.genderFemale
+                            FilterChip(
+                                selected = gender == option,
+                                onClick = { gender = option },
+                                label = { Text(display) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                        }
                     }
+                }
 
-                    if (validationError == null) {
-                        onSubmitProfile(
-                            trimmedName,
-                            normalizedPhone,
-                            age!!,
-                            gender,
-                            weight!!,
-                            height!!,
-                            fitnessGoal,
-                            activityLevel
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.goalLabel, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        goalOptions.forEach { option ->
+                            FilterChip(
+                                selected = fitnessGoal == option,
+                                onClick = { fitnessGoal = option },
+                                label = { Text(EthioStrings.goalDisplay(option, strings)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.activityLabel, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        activityOptions.forEach { option ->
+                            FilterChip(
+                                selected = activityLevel == option,
+                                onClick = { activityLevel = option },
+                                label = { Text(EthioStrings.activityDisplay(option, strings)) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                            )
+                        }
+                    }
+                }
+
+                if (validationError != null) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.errorContainer
+                    ) {
+                        Text(
+                            text = validationError.orEmpty(),
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            style = MaterialTheme.typography.bodyMedium,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp)
                         )
                     }
-                },
-                enabled = !isSaving,
-                colors = ButtonDefaults.buttonColors(
-                    containerColor = MaterialTheme.colorScheme.primary,
-                    contentColor = MaterialTheme.colorScheme.onPrimary
-                ),
-                shape = RoundedCornerShape(16.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp)
-                    .testTag("complete_onboarding_button")
-            ) {
-                if (isSaving) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(22.dp),
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        strokeWidth = 2.dp
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text("Creating Profile...")
-                } else {
-                    Text("Save & Enter EthioFitness", style = MaterialTheme.typography.titleMedium)
                 }
-            }
 
-            Spacer(Modifier.height(24.dp))
+                Button(
+                    onClick = {
+                        val trimmedName = fullName.trim()
+                        val normalizedPhone = EthioFitnessRules.normalizePhoneNumber(phoneNumber)
+                        val age = ageText.toIntOrNull()
+                        val weight = weightText.toDoubleOrNull()
+                        val height = heightText.toDoubleOrNull()
+
+                        validationError = when {
+                            trimmedName.length < 2 -> "Please enter your full name (at least 2 characters)."
+                            !EthioFitnessRules.isValidEthiopianPhone(normalizedPhone) ->
+                                "Please enter a valid Ethiopian phone number (09XXXXXXXX or +2519XXXXXXXX)."
+                            age == null || age !in 13..100 -> "Age must be between 13 and 100."
+                            weight == null || weight !in 25.0..350.0 -> "Weight must be between 25 and 350 kg."
+                            height == null || height !in 100.0..250.0 -> "Height must be between 100 and 250 cm."
+                            else -> null
+                        }
+
+                        if (validationError == null) {
+                            onSubmitProfile(
+                                trimmedName,
+                                normalizedPhone,
+                                age!!,
+                                gender,
+                                weight!!,
+                                height!!,
+                                fitnessGoal,
+                                activityLevel,
+                                currentLanguage
+                            )
+                        }
+                    },
+                    enabled = !isSaving,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = MaterialTheme.colorScheme.onPrimary
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(54.dp)
+                        .testTag("complete_onboarding_button")
+                ) {
+                    if (isSaving) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(22.dp),
+                            color = MaterialTheme.colorScheme.onPrimary,
+                            strokeWidth = 2.dp
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(strings.creatingProfile)
+                    } else {
+                        Text(strings.saveAndEnter, style = MaterialTheme.typography.titleMedium)
+                    }
+                }
+
+                Spacer(Modifier.height(24.dp))
+            }
         }
     }
 }

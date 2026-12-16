@@ -8,13 +8,14 @@ import com.example.core.handleFirestoreError
 import com.example.model.ExerciseItem
 import com.example.model.FoodAnalysisResult
 import com.example.model.MealLog
+import com.example.model.PlanTier
 import com.example.model.UserProfile
 import com.example.model.VerificationRequest
 import com.example.model.WorkoutLog
+import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
-import com.google.firebase.Firebase
 import com.google.firebase.firestore.DocumentSnapshot
 import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
@@ -27,8 +28,6 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
-import java.util.Date
-import java.util.concurrent.TimeUnit
 
 class EthioFitnessRepository(
     private val db: FirebaseFirestore,
@@ -43,20 +42,6 @@ class EthioFitnessRepository(
     private fun requireUserId(): String {
         return auth.currentUser?.uid
             ?: throw IllegalStateException("User must be signed in with Google before accessing Firestore.")
-    }
-
-    suspend fun checkIsSuperAdmin(uid: String, email: String?, emailVerified: Boolean): Boolean {
-        if (email == EthioFitnessRules.SUPER_ADMIN_EMAIL && emailVerified) {
-            return true
-        }
-        return try {
-            val doc = db.collection("admins").document(uid).get().await()
-            doc.exists()
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            false
-        }
     }
 
     fun observeUserProfile(userId: String): Flow<UserProfile?> = flow {
@@ -118,6 +103,24 @@ class EthioFitnessRepository(
         )
     }
 
+    fun observeRecentMeals(userId: String, sinceDateKey: String): Flow<List<MealLog>> = flow {
+        val uid = requireUserId()
+        check(uid == userId) { "Signed-in user mismatch" }
+        val path = "users/$userId/meal_logs"
+        emitAll(
+            db.collection("users").document(userId).collection("meal_logs")
+                .whereGreaterThanOrEqualTo("dateKey", sinceDateKey)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(MealLog::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
+                    throw error
+                }
+        )
+    }
+
     fun observeTodayWorkout(userId: String, dateKey: String): Flow<WorkoutLog?> = flow {
         val uid = requireUserId()
         check(uid == userId) { "Signed-in user mismatch" }
@@ -147,7 +150,8 @@ class EthioFitnessRepository(
         weightKg: Double,
         heightCm: Double,
         fitnessGoal: String,
-        activityLevel: String
+        activityLevel: String,
+        preferredLanguage: String
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
@@ -186,8 +190,10 @@ class EthioFitnessRepository(
                     "heightCm" to heightCm,
                     "fitnessGoal" to fitnessGoal,
                     "activityLevel" to activityLevel,
+                    "preferredLanguage" to preferredLanguage,
                     "dailyCalorieGoal" to dailyCalories,
                     "onboardingCompleted" to true,
+                    "planTier" to PlanTier.FREE.wireValue,
                     "subscriptionStatus" to "free",
                     "workoutStreak" to 0,
                     "createdAt" to FieldValue.serverTimestamp(),
@@ -204,6 +210,7 @@ class EthioFitnessRepository(
                     "heightCm" to heightCm,
                     "fitnessGoal" to fitnessGoal,
                     "activityLevel" to activityLevel,
+                    "preferredLanguage" to preferredLanguage,
                     "dailyCalorieGoal" to dailyCalories,
                     "onboardingCompleted" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -219,13 +226,134 @@ class EthioFitnessRepository(
         }
     }
 
-    suspend fun submitTelebirrVerification(profile: UserProfile): Result<Unit> {
-        var docPath = "verification_requests/${auth.currentUser?.uid ?: "unauthenticated"}"
+    suspend fun updatePreferredLanguage(languageCode: String): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
             val uid = requireUserId()
-            val docRef = db.collection("verification_requests").document(uid)
+            val docRef = db.collection("users").document(uid)
             docPath = docRef.path
-            val existing = docRef.get().await()
+            if (docRef.get().await().exists()) {
+                docRef.update(
+                    mapOf(
+                        "preferredLanguage" to languageCode,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementWaterGlass(
+        dateKey: String,
+        currentGlasses: Int,
+        currentDateKey: String?
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val base = if (currentDateKey == dateKey) currentGlasses else 0
+            val next = (base + 1).coerceAtMost(40)
+            docRef.update(
+                mapOf(
+                    "waterGlassesToday" to next,
+                    "waterDateKey" to dateKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun incrementDailyScanCount(
+        dateKey: String,
+        currentCount: Int,
+        currentDateKey: String?
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val base = if (currentDateKey == dateKey) currentCount else 0
+            val next = (base + 1).coerceAtMost(500)
+            docRef.update(
+                mapOf(
+                    "dailyScanCount" to next,
+                    "dailyScanDateKey" to dateKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun autoExpireSubscriptionIfNeeded(): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "subscriptionStatus" to "expired",
+                    "planTier" to PlanTier.FREE.wireValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun submitTelebirrVerification(
+        profile: UserProfile,
+        selectedTier: PlanTier
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            require(selectedTier == PlanTier.ECONOMY || selectedTier == PlanTier.PREMIUM) {
+                "Selected tier must be Economy or Premium."
+            }
+
+            // 1. Update users/{uid} with pending_verification + requestedPlanTier + serverTimestamp
+            val userRef = db.collection("users").document(uid)
+            docPath = userRef.path
+            userRef.update(
+                mapOf(
+                    "subscriptionStatus" to "pending_verification",
+                    "requestedPlanTier" to selectedTier.wireValue,
+                    "lastVerificationRequestAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            // 2. Also persist verification_requests/{uid} for the private Admin portal queue
+            val reqRef = db.collection("verification_requests").document(uid)
+            docPath = reqRef.path
+            val existing = reqRef.get().await()
             if (!existing.exists()) {
                 val payload = mapOf(
                     "userId" to uid,
@@ -234,16 +362,18 @@ class EthioFitnessRepository(
                     "phoneNumber" to profile.phoneNumber,
                     "paymentMethod" to "Telebirr",
                     "telebirrAccount" to EthioFitnessRules.TELEBIRR_PHONE_NUMBER,
+                    "requestedPlanTier" to selectedTier.wireValue,
                     "status" to "pending_verification",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
-                docRef.set(payload).await()
+                reqRef.set(payload).await()
             } else {
-                docRef.update(
+                reqRef.update(
                     mapOf(
                         "fullName" to profile.fullName.ifBlank { "EthioFitness User" },
                         "phoneNumber" to profile.phoneNumber,
+                        "requestedPlanTier" to selectedTier.wireValue,
                         "status" to "pending_verification",
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
@@ -277,6 +407,7 @@ class EthioFitnessRepository(
                 "carbsGrams" to analysis.carbsGrams.coerceIn(0.0, 500.0),
                 "fatsGrams" to analysis.fatsGrams.coerceIn(0.0, 500.0),
                 "fiberGrams" to analysis.fiberGrams.coerceIn(0.0, 200.0),
+                "micronutrients" to analysis.micronutrients.take(300).ifBlank { "Iron, Potassium, B-Vitamins" },
                 "healthScore" to analysis.healthScore.coerceIn(1, 10),
                 "dietaryAdvice" to analysis.dietaryAdvice.take(600).ifBlank { "Balanced portion." },
                 "dateKey" to dateKey,
@@ -403,108 +534,6 @@ class EthioFitnessRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
-            Result.failure(e)
-        }
-    }
-
-    // --- Restricted Super-Admin Methods ---
-
-    fun observeAllUsersForAdmin(): Flow<List<UserProfile>> = flow {
-        val uid = requireUserId()
-        val path = "users"
-        emitAll(
-            db.collection(path)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.createdAt ?: Timestamp(0, 0) }
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
-                    throw error
-                }
-        )
-    }
-
-    fun observeAllVerificationRequestsForAdmin(): Flow<List<VerificationRequest>> = flow {
-        val uid = requireUserId()
-        val path = "verification_requests"
-        emitAll(
-            db.collection(path)
-                .snapshots()
-                .map { snapshot ->
-                    snapshot.toObjects(VerificationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                }
-                .catch { error ->
-                    logStreamErrorIfActive(uid, error, OperationType.LIST, path)
-                    throw error
-                }
-        )
-    }
-
-    suspend fun activate30DayPremium(targetUserId: String): Result<Unit> {
-        val userDocPath = "users/$targetUserId"
-        return try {
-            requireUserId()
-            require(targetUserId.isNotBlank()) { "Target user ID required." }
-            val endMillis = System.currentTimeMillis() + TimeUnit.DAYS.toMillis(EthioFitnessRules.PREMIUM_DAYS.toLong())
-            val endTimestamp = Timestamp(Date(endMillis))
-
-            db.collection("users").document(targetUserId).update(
-                mapOf(
-                    "subscriptionStatus" to "active",
-                    "subscriptionStartDate" to FieldValue.serverTimestamp(),
-                    "subscriptionEndDate" to endTimestamp,
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            val reqRef = db.collection("verification_requests").document(targetUserId)
-            val reqSnap = reqRef.get().await()
-            if (reqSnap.exists()) {
-                reqRef.update(
-                    mapOf(
-                        "status" to "approved",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, userDocPath)
-            Result.failure(e)
-        }
-    }
-
-    suspend fun revokePremiumPlan(targetUserId: String): Result<Unit> {
-        val userDocPath = "users/$targetUserId"
-        return try {
-            requireUserId()
-            require(targetUserId.isNotBlank()) { "Target user ID required." }
-            db.collection("users").document(targetUserId).update(
-                mapOf(
-                    "subscriptionStatus" to "expired",
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
-
-            val reqRef = db.collection("verification_requests").document(targetUserId)
-            val reqSnap = reqRef.get().await()
-            if (reqSnap.exists()) {
-                reqRef.update(
-                    mapOf(
-                        "status" to "revoked",
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            }
-            Result.success(Unit)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, userDocPath)
             Result.failure(e)
         }
     }

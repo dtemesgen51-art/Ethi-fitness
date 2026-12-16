@@ -1,16 +1,21 @@
 package com.example.ui
 
+import android.app.Application
 import android.graphics.Bitmap
 import android.util.Log
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.example.core.AppLanguage
 import com.example.core.EthioFitnessRules
+import com.example.core.LanguagePreferences
 import com.example.data.EthioFitnessRepository
 import com.example.data.GeminiFoodAndWorkoutService
 import com.example.model.EffectiveSubscriptionInfo
 import com.example.model.FoodAnalysisResult
 import com.example.model.MealLog
+import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
+import com.example.model.TrainerChatMessage
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.VerificationRequest
@@ -26,8 +31,6 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -47,20 +50,19 @@ sealed interface WorkoutGenerationState {
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class EthioFitnessViewModel(
+    application: Application,
     private val repository: EthioFitnessRepository,
     private val aiService: GeminiFoodAndWorkoutService,
     val currentUserId: String,
     val userEmail: String,
-    private val emailVerified: Boolean,
     val initialDisplayName: String
-) : ViewModel() {
+) : AndroidViewModel(application) {
 
     private val dateKey: String = EthioFitnessRules.todayDateKey()
+    private val sevenDaysAgoKey: String = EthioFitnessRules.daysAgoDateKey(6)
 
-    private val _isSuperAdmin = MutableStateFlow(
-        userEmail == EthioFitnessRules.SUPER_ADMIN_EMAIL && emailVerified
-    )
-    val isSuperAdmin: StateFlow<Boolean> = _isSuperAdmin.asStateFlow()
+    private val _currentLanguage = MutableStateFlow(LanguagePreferences.loadLanguage(application))
+    val currentLanguage: StateFlow<AppLanguage> = _currentLanguage.asStateFlow()
 
     private val _scannerState = MutableStateFlow<FoodScannerUiState>(FoodScannerUiState.Idle)
     val scannerState: StateFlow<FoodScannerUiState> = _scannerState.asStateFlow()
@@ -83,12 +85,36 @@ class EthioFitnessViewModel(
     private val _showUpgradeModal = MutableStateFlow(false)
     val showUpgradeModal: StateFlow<Boolean> = _showUpgradeModal.asStateFlow()
 
-    init {
-        viewModelScope.launch {
-            val verifiedAdmin = repository.checkIsSuperAdmin(currentUserId, userEmail, emailVerified)
-            _isSuperAdmin.value = verifiedAdmin
-        }
-    }
+    private val _preselectedPlanTier = MutableStateFlow(PlanTier.PREMIUM)
+    val preselectedPlanTier: StateFlow<PlanTier> = _preselectedPlanTier.asStateFlow()
+
+    private val _showTrainerChat = MutableStateFlow(false)
+    val showTrainerChat: StateFlow<Boolean> = _showTrainerChat.asStateFlow()
+
+    private val _trainerMessages = MutableStateFlow(
+        listOf(
+            TrainerChatMessage(
+                id = "welcome",
+                isUser = false,
+                text = "Selam! I'm Trainer, your Gemini AI fitness & nutrition coach. Ask me about Ethiopian meals, protein targets, or your gym routine!"
+            )
+        )
+    )
+    val trainerMessages: StateFlow<List<TrainerChatMessage>> = _trainerMessages.asStateFlow()
+
+    private val _trainerStreamingText = MutableStateFlow<String?>(null)
+    val trainerStreamingText: StateFlow<String?> = _trainerStreamingText.asStateFlow()
+
+    private val _isTrainerResponding = MutableStateFlow(false)
+    val isTrainerResponding: StateFlow<Boolean> = _isTrainerResponding.asStateFlow()
+
+    private val _trainerError = MutableStateFlow<String?>(null)
+    val trainerError: StateFlow<String?> = _trainerError.asStateFlow()
+
+    private val _smartMealIdeasState = MutableStateFlow<UiState<String>?>(null)
+    val smartMealIdeasState: StateFlow<UiState<String>?> = _smartMealIdeasState.asStateFlow()
+
+    private var hasTriggeredAutoExpire = false
 
     val userProfileState: StateFlow<UiState<UserProfile?>> =
         repository.observeUserProfile(currentUserId)
@@ -117,6 +143,15 @@ class EthioFitnessViewModel(
                 initialValue = UiState.Loading
             )
 
+    val recentMealsState: StateFlow<UiState<List<MealLog>>> =
+        repository.observeRecentMeals(currentUserId, sevenDaysAgoKey)
+            .toUiStateFlow("Failed to load weekly meals")
+            .stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+                initialValue = UiState.Loading
+            )
+
     val todayWorkoutState: StateFlow<UiState<WorkoutLog?>> =
         repository.observeTodayWorkout(currentUserId, dateKey)
             .toUiStateFlow("Failed to load today's workout")
@@ -137,48 +172,78 @@ class EthioFitnessViewModel(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         initialValue = EffectiveSubscriptionInfo(
+            planTier = PlanTier.FREE,
             status = SubscriptionStatus.FREE,
-            isPremiumActive = false,
+            isPaidActive = false,
+            canUseFoodScanner = false,
+            canUseUnlimitedScans = false,
+            canUseGymWorkouts = false,
+            canUseTrainerChatbot = false,
+            canUsePremiumInsights = false,
+            scansUsedToday = 0,
+            dailyScanLimit = 0,
+            scansRemainingToday = 0,
             daysRemaining = 0,
             isExpiredByDate = false
         )
     )
 
-    // Admin-only streams: only active when isSuperAdmin == true
-    val adminUsersState: StateFlow<UiState<List<UserProfile>>> = _isSuperAdmin
-        .flatMapLatest { admin ->
-            if (!admin) {
-                flowOf(UiState.Error("Restricted: Super-Admin access required."))
-            } else {
-                repository.observeAllUsersForAdmin().toUiStateFlow("Failed to load registered users")
+    init {
+        viewModelScope.launch {
+            userProfileState.collect { state ->
+                val profile = (state as? UiState.Success)?.data ?: return@collect
+                // Sync preferred language from Firestore if present
+                val profileLang = AppLanguage.fromCode(profile.preferredLanguage)
+                if (profile.preferredLanguage.isNotBlank() && profileLang != _currentLanguage.value) {
+                    _currentLanguage.value = profileLang
+                    LanguagePreferences.saveLanguage(getApplication(), profileLang)
+                }
+                // 30-Day Auto-Lock check: persist expired/free to Firestore when endDate has passed
+                if (!hasTriggeredAutoExpire && EthioFitnessRules.needsAutoExpirationLock(profile)) {
+                    hasTriggeredAutoExpire = true
+                    repository.autoExpireSubscriptionIfNeeded()
+                }
             }
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
+    }
 
-    val adminVerificationRequestsState: StateFlow<UiState<List<VerificationRequest>>> = _isSuperAdmin
-        .flatMapLatest { admin ->
-            if (!admin) {
-                flowOf(UiState.Success(emptyList()))
-            } else {
-                repository.observeAllVerificationRequestsForAdmin().toUiStateFlow("Failed to load requests")
+    fun checkAndAutoExpireOnFeatureAccess() {
+        val profile = (userProfileState.value as? UiState.Success)?.data ?: return
+        if (!hasTriggeredAutoExpire && EthioFitnessRules.needsAutoExpirationLock(profile)) {
+            hasTriggeredAutoExpire = true
+            viewModelScope.launch {
+                repository.autoExpireSubscriptionIfNeeded()
             }
         }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Success(emptyList())
-        )
+    }
 
-    fun openUpgradeModal() {
+    fun setLanguage(language: AppLanguage) {
+        _currentLanguage.value = language
+        LanguagePreferences.saveLanguage(getApplication(), language)
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        if (profile != null) {
+            viewModelScope.launch {
+                repository.updatePreferredLanguage(language.code)
+            }
+        }
+    }
+
+    fun openUpgradeModal(preferredTier: PlanTier = PlanTier.PREMIUM) {
+        _preselectedPlanTier.value = if (preferredTier == PlanTier.ECONOMY) PlanTier.ECONOMY else PlanTier.PREMIUM
         _showUpgradeModal.value = true
     }
 
     fun dismissUpgradeModal() {
         _showUpgradeModal.value = false
+    }
+
+    fun openTrainerChat() {
+        checkAndAutoExpireOnFeatureAccess()
+        _showTrainerChat.value = true
+    }
+
+    fun dismissTrainerChat() {
+        _showTrainerChat.value = false
     }
 
     fun clearActionMessage() {
@@ -194,8 +259,12 @@ class EthioFitnessViewModel(
         heightCm: Double,
         fitnessGoal: String,
         activityLevel: String,
+        preferredLanguage: AppLanguage,
         onSuccess: () -> Unit = {}
     ) {
+        _currentLanguage.value = preferredLanguage
+        LanguagePreferences.saveLanguage(getApplication(), preferredLanguage)
+
         viewModelScope.launch {
             _isSavingProfile.value = true
             val result = repository.saveUserProfile(
@@ -207,7 +276,8 @@ class EthioFitnessViewModel(
                 weightKg = weightKg,
                 heightCm = heightCm,
                 fitnessGoal = fitnessGoal,
-                activityLevel = activityLevel
+                activityLevel = activityLevel,
+                preferredLanguage = preferredLanguage.code
             )
             _isSavingProfile.value = false
             result.onSuccess {
@@ -219,7 +289,17 @@ class EthioFitnessViewModel(
         }
     }
 
-    fun submitTelebirrVerification(onRedirectToTelegram: () -> Unit) {
+    fun addWaterGlass() {
+        val profile = (userProfileState.value as? UiState.Success)?.data ?: return
+        viewModelScope.launch {
+            repository.incrementWaterGlass(dateKey, profile.waterGlassesToday, profile.waterDateKey)
+                .onFailure { err ->
+                    _actionMessage.value = err.localizedMessage ?: "Could not log water."
+                }
+        }
+    }
+
+    fun submitTelebirrVerification(selectedTier: PlanTier, onRedirectToTelegram: () -> Unit) {
         val profile = (userProfileState.value as? UiState.Success)?.data
         if (profile == null) {
             _actionMessage.value = "Complete your profile first before upgrading."
@@ -227,9 +307,10 @@ class EthioFitnessViewModel(
         }
         viewModelScope.launch {
             _isSubmittingPayment.value = true
-            val result = repository.submitTelebirrVerification(profile)
+            val result = repository.submitTelebirrVerification(profile, selectedTier)
             _isSubmittingPayment.value = false
             result.onSuccess {
+                hasTriggeredAutoExpire = false
                 _showUpgradeModal.value = false
                 _actionMessage.value = "Status set to pending verification. Send your Telebirr screenshot on Telegram."
                 onRedirectToTelegram()
@@ -240,10 +321,16 @@ class EthioFitnessViewModel(
     }
 
     fun analyzeMealPhoto(bitmap: Bitmap) {
+        checkAndAutoExpireOnFeatureAccess()
         val profile = (userProfileState.value as? UiState.Success)?.data
         val sub = effectiveSubscription.value
-        if (!sub.isPremiumActive) {
-            _showUpgradeModal.value = true
+        if (!sub.canUseFoodScanner) {
+            openUpgradeModal(PlanTier.ECONOMY)
+            return
+        }
+        if (!sub.canUseUnlimitedScans && sub.scansRemainingToday <= 0) {
+            _actionMessage.value = "Daily Economy scan limit (5/5) reached. Upgrade to Premium for unlimited scans."
+            openUpgradeModal(PlanTier.PREMIUM)
             return
         }
         if (profile == null) {
@@ -254,7 +341,8 @@ class EthioFitnessViewModel(
         viewModelScope.launch {
             _scannerState.value = FoodScannerUiState.Analyzing(bitmap)
             try {
-                val result = aiService.analyzeMealImage(bitmap, profile)
+                val result = aiService.analyzeMealImage(bitmap, profile, _currentLanguage.value)
+                repository.incrementDailyScanCount(dateKey, profile.dailyScanCount, profile.dailyScanDateKey)
                 _scannerState.value = FoodScannerUiState.ResultReady(bitmap, result)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "AI food scan timed out", e)
@@ -302,10 +390,11 @@ class EthioFitnessViewModel(
     }
 
     fun generateDailyWorkout() {
+        checkAndAutoExpireOnFeatureAccess()
         val profile = (userProfileState.value as? UiState.Success)?.data
         val sub = effectiveSubscription.value
-        if (!sub.isPremiumActive) {
-            _showUpgradeModal.value = true
+        if (!sub.canUseGymWorkouts) {
+            openUpgradeModal(PlanTier.PREMIUM)
             return
         }
         if (profile == null) {
@@ -316,7 +405,7 @@ class EthioFitnessViewModel(
         viewModelScope.launch {
             _workoutGenState.value = WorkoutGenerationState.Generating
             try {
-                val generated = aiService.generateDailyWorkout(profile)
+                val generated = aiService.generateDailyWorkout(profile, _currentLanguage.value)
                 val saveRes = repository.saveWorkoutRoutine(
                     dateKey = dateKey,
                     routineTitle = generated.routineTitle,
@@ -325,7 +414,7 @@ class EthioFitnessViewModel(
                 )
                 saveRes.onSuccess {
                     _workoutGenState.value = WorkoutGenerationState.Idle
-                    _actionMessage.value = "Today's personalized workout is ready!"
+                    _actionMessage.value = "Today's personalized gym workout is ready!"
                 }.onFailure { err ->
                     _workoutGenState.value = WorkoutGenerationState.Error(
                         err.localizedMessage ?: "Failed to save workout routine."
@@ -346,9 +435,10 @@ class EthioFitnessViewModel(
     }
 
     fun toggleExercise(exerciseId: String, workout: WorkoutLog) {
+        checkAndAutoExpireOnFeatureAccess()
         val profile = (userProfileState.value as? UiState.Success)?.data ?: return
-        if (!effectiveSubscription.value.isPremiumActive) {
-            _showUpgradeModal.value = true
+        if (!effectiveSubscription.value.canUseGymWorkouts) {
+            openUpgradeModal(PlanTier.PREMIUM)
             return
         }
         viewModelScope.launch {
@@ -365,21 +455,89 @@ class EthioFitnessViewModel(
         }
     }
 
-    fun adminActivate30DayPremium(targetUserId: String, userName: String) {
-        if (!_isSuperAdmin.value) return
+    fun sendTrainerMessage(question: String) {
+        checkAndAutoExpireOnFeatureAccess()
+        val profile = (userProfileState.value as? UiState.Success)?.data
+        val sub = effectiveSubscription.value
+        if (!sub.canUseTrainerChatbot) {
+            openUpgradeModal(PlanTier.PREMIUM)
+            return
+        }
+        if (profile == null) {
+            _trainerError.value = "Profile not loaded yet."
+            return
+        }
+        val trimmed = question.trim()
+        if (trimmed.isEmpty() || _isTrainerResponding.value) return
+
+        val meals = (todayMealsState.value as? UiState.Success)?.data ?: emptyList()
+        val consumedToday = meals.sumOf { it.calories }
+        val userMsg = TrainerChatMessage(
+            id = "u_${System.currentTimeMillis()}",
+            isUser = true,
+            text = trimmed
+        )
+        val historySnapshot = _trainerMessages.value
+        _trainerMessages.value = historySnapshot + userMsg
+        _trainerError.value = null
+        _isTrainerResponding.value = true
+        _trainerStreamingText.value = ""
+
         viewModelScope.launch {
-            repository.activate30DayPremium(targetUserId)
-                .onSuccess { _actionMessage.value = "Activated 30-Day Premium for $userName." }
-                .onFailure { err -> _actionMessage.value = err.localizedMessage ?: "Activation failed." }
+            try {
+                val reply = aiService.streamTrainerReply(
+                    historyMessages = historySnapshot,
+                    userQuestion = trimmed,
+                    profile = profile,
+                    caloriesConsumedToday = consumedToday,
+                    language = _currentLanguage.value,
+                    onPartialText = { partial ->
+                        _trainerStreamingText.value = partial
+                    }
+                )
+                _trainerStreamingText.value = null
+                _trainerMessages.value = _trainerMessages.value + TrainerChatMessage(
+                    id = "m_${System.currentTimeMillis()}",
+                    isUser = false,
+                    text = reply
+                )
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Trainer chat timed out", e)
+                _trainerStreamingText.value = null
+                _trainerError.value = "Trainer timed out. Please try again."
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Trainer chat failed", e)
+                _trainerStreamingText.value = null
+                _trainerError.value = e.localizedMessage ?: "Trainer could not respond right now."
+            } finally {
+                _isTrainerResponding.value = false
+            }
         }
     }
 
-    fun adminRevokePremium(targetUserId: String, userName: String) {
-        if (!_isSuperAdmin.value) return
+    fun generateSmartMealIdeas() {
+        checkAndAutoExpireOnFeatureAccess()
+        val profile = (userProfileState.value as? UiState.Success)?.data ?: return
+        if (!effectiveSubscription.value.canUsePremiumInsights) {
+            openUpgradeModal(PlanTier.PREMIUM)
+            return
+        }
+        val meals = (todayMealsState.value as? UiState.Success)?.data ?: emptyList()
+        val remaining = (profile.dailyCalorieGoal - meals.sumOf { it.calories }).coerceAtLeast(150)
+
         viewModelScope.launch {
-            repository.revokePremiumPlan(targetUserId)
-                .onSuccess { _actionMessage.value = "Revoked & locked plan for $userName." }
-                .onFailure { err -> _actionMessage.value = err.localizedMessage ?: "Revocation failed." }
+            _smartMealIdeasState.value = UiState.Loading
+            try {
+                val ideas = aiService.generateSmartMealIdeas(profile, remaining, _currentLanguage.value)
+                _smartMealIdeasState.value = UiState.Success(ideas)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Smart meal ideas failed", e)
+                _smartMealIdeasState.value = UiState.Error(e.localizedMessage ?: "Could not generate meal ideas.")
+            }
         }
     }
 
