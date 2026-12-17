@@ -5,13 +5,11 @@
 /build
 /app/build
 /.build-outputs
-/apk-distribution
 /captures
 .externalNativeBuild
 .cxx
 .kotlin
 local.properties
-*.apk
 *.aab
 *-debug.log
 firestore-debug.log
