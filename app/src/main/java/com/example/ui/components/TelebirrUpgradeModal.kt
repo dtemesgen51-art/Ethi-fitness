@@ -338,7 +338,7 @@ fun TelebirrUpgradeModal(
                         }
                     }
                 } else {
-                    // Step 2: Large Payment Screenshot Upload Box + Continuation to @Ethiofitness
+                    // Step 2: Large Payment Screenshot Upload Box + Continuation to @Ethiofitnesset
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f)
@@ -731,7 +731,7 @@ fun shareReceiptToTelegram(
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             try {
-                context.startActivity(Intent.createChooser(genericShare, "Send Receipt to @Ethiofitness"))
+                context.startActivity(Intent.createChooser(genericShare, "Send Receipt to @Ethiofitnesset"))
                 return
             } catch (_: Exception) {
                 // Fall through to browser link
@@ -751,7 +751,7 @@ fun openTelegramVerificationLink(context: Context) {
     } catch (_: Exception) {
         Toast.makeText(
             context,
-            "Please open Telegram and message @Ethiofitness with your payment screenshot.",
+            "Please open Telegram and message @Ethiofitnesset with your payment screenshot.",
             Toast.LENGTH_LONG
         ).show()
     }

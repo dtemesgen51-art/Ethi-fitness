@@ -17,8 +17,8 @@ object EthioFitnessRules {
     const val SUPER_ADMIN_EMAIL = "danitem077@gmail.com"
     const val TELEBIRR_ACCOUNT_NAME = "Meseret Alem"
     const val TELEBIRR_PHONE_NUMBER = "0923242922"
-    const val TELEGRAM_VERIFY_HANDLE = "@Ethiofitness"
-    const val TELEGRAM_VERIFY_URL = "https://t.me/Ethiofitness"
+    const val TELEGRAM_VERIFY_HANDLE = "@Ethiofitnesset"
+    const val TELEGRAM_VERIFY_URL = "https://t.me/Ethiofitnesset"
 
     const val PREMIUM_DAYS = 30
     const val ANNUAL_DAYS = 365

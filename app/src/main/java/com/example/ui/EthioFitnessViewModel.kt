@@ -456,7 +456,7 @@ class EthioFitnessViewModel(
             result.onSuccess {
                 hasTriggeredAutoExpire = false
                 _showUpgradeModal.value = false
-                _actionMessage.value = "Request saved! Opening @Ethiofitness on Telegram with your receipt."
+                _actionMessage.value = "Request saved! Opening @Ethiofitnesset on Telegram with your receipt."
                 onRedirectToTelegram()
             }.onFailure { err ->
                 _actionMessage.value = err.localizedMessage ?: "Could not submit verification request."
