@@ -1,6 +1,7 @@
 package com.example.data
 
 import android.graphics.Bitmap
+import android.os.Build
 import android.util.Log
 import com.example.core.AppLanguage
 import com.example.model.ExerciseItem
@@ -230,7 +231,7 @@ class GeminiFoodAndWorkoutService {
         }
 
         if (rawJson.isBlank()) throw IllegalStateException("Gemini returned an empty nutrition analysis.")
-        val json = JSONObject(rawJson)
+        val json = extractJsonObject(rawJson)
         val minerals = json.optString("mineralsDetail", "Iron: 3.5mg, Calcium: 85mg, Potassium: 390mg, Magnesium: 54mg, Zinc: 1.8mg")
             .ifBlank { "Iron: 3.5mg, Calcium: 85mg, Potassium: 390mg, Magnesium: 54mg, Zinc: 1.8mg" }
         val vitamins = json.optString("vitaminsDetail", "Vit A: 120mcg, Vit B6: 0.3mg, Vit C: 18mg, Folate: 65mcg")
@@ -293,7 +294,7 @@ class GeminiFoodAndWorkoutService {
             buffer.toString()
         }
         if (rawJson.isBlank()) throw IllegalStateException("Gemini returned an empty meal plan.")
-        val json = JSONObject(rawJson)
+        val json = extractJsonObject(rawJson)
         val mealsArray = json.optJSONArray("meals") ?: throw IllegalStateException("Meal plan missing meals array.")
         val meals = (0 until mealsArray.length()).map { idx ->
             val obj = mealsArray.getJSONObject(idx)
@@ -360,7 +361,7 @@ class GeminiFoodAndWorkoutService {
         }
 
         if (rawJson.isBlank()) throw IllegalStateException("Gemini returned an empty workout plan.")
-        val json = JSONObject(rawJson)
+        val json = extractJsonObject(rawJson)
         val routineTitle = json.optString("routineTitle", "${profile.fitnessGoal} Session")
             .ifBlank { "${profile.fitnessGoal} Session" }
         val focusArea = json.optString("focusArea", "Strength & Conditioning")
@@ -488,14 +489,34 @@ class GeminiFoodAndWorkoutService {
         return result
     }
 
+    private fun extractJsonObject(raw: String): JSONObject {
+        val cleaned = raw
+            .replace("```json", "", ignoreCase = true)
+            .replace("```", "")
+            .trim()
+        val start = cleaned.indexOf('{')
+        val end = cleaned.lastIndexOf('}')
+        val candidate = if (start >= 0 && end > start) {
+            cleaned.substring(start, end + 1)
+        } else {
+            cleaned
+        }
+        return JSONObject(candidate)
+    }
+
     private fun scaleBitmapForVision(bitmap: Bitmap): Bitmap {
+        val safeBitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            bitmap
+        }
         val maxDim = 1024
-        val largest = max(bitmap.width, bitmap.height)
-        if (largest <= maxDim) return bitmap
+        val largest = max(safeBitmap.width, safeBitmap.height)
+        if (largest <= maxDim) return safeBitmap
         val ratio = maxDim.toFloat() / largest.toFloat()
-        val targetWidth = (bitmap.width * ratio).toInt().coerceAtLeast(1)
-        val targetHeight = (bitmap.height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
+        val targetWidth = (safeBitmap.width * ratio).toInt().coerceAtLeast(1)
+        val targetHeight = (safeBitmap.height * ratio).toInt().coerceAtLeast(1)
+        return Bitmap.createScaledBitmap(safeBitmap, targetWidth, targetHeight, true)
     }
 
     private fun isTransientAiFailure(e: Exception): Boolean {

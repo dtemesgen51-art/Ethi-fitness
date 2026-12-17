@@ -39,6 +39,7 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -247,13 +248,23 @@ private fun AuthenticatedAppRoot(
                             modifier = Modifier.padding(18.dp)
                         )
                     }
-                    Button(
-                        onClick = onSignOut,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("error_sign_out_button")
-                    ) {
-                        Text(text = strings.signOut)
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Button(
+                            onClick = { viewModel.retryInitialLoad() },
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("error_retry_button")
+                        ) {
+                            Text(text = "Retry")
+                        }
+                        OutlinedButton(
+                            onClick = onSignOut,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("error_sign_out_button")
+                        ) {
+                            Text(text = strings.signOut)
+                        }
                     }
                 }
             }
@@ -268,9 +279,10 @@ private fun AuthenticatedAppRoot(
                     strings = strings,
                     isSaving = isSavingProfile,
                     onLanguageSelected = { viewModel.setLanguage(it) },
-                    onSubmitProfile = { fullName, phone, age, gender, weight, height, goal, targetMuscle, activity, condition, meds, budget, lang ->
+                    onSubmitProfile = { fullName, username, phone, age, gender, weight, height, goal, targetMuscle, activity, condition, meds, budget, lang ->
                         viewModel.saveProfile(
                             fullName = fullName,
+                            username = username,
                             phoneNumber = phone,
                             age = age,
                             gender = gender,
@@ -457,7 +469,7 @@ private fun EthioFitnessMainShell(
                                 modifier = Modifier.testTag(item.testTag)
                             )
                         }
-                        // Subtle Little Admin Button on the bottom menu bar (protected by #dk44k passcode)
+                        // Subtle Admin button on the bottom menu bar (passcode-protected)
                         NavigationBarItem(
                             selected = showAdminModal,
                             onClick = { showAdminModal = true },
@@ -553,7 +565,8 @@ private fun EthioFitnessMainShell(
                                         navigateTo(ROUTE_DASHBOARD)
                                     }
                                 },
-                                onOpenUpgradeModal = { tier -> viewModel.openUpgradeModal(tier) }
+                                onOpenUpgradeModal = { tier -> viewModel.openUpgradeModal(tier) },
+                                onScannerError = { msg -> viewModel.showActionMessage(msg) }
                             )
                         }
                         composable(ROUTE_WORKOUTS) {
@@ -586,9 +599,10 @@ private fun EthioFitnessMainShell(
                                 isSaving = isSavingProfile,
                                 isRedeemingOtp = isRedeemingOtp,
                                 onLanguageSelected = { viewModel.setLanguage(it) },
-                                onUpdateProfile = { fullName, phone, age, gender, weight, height, goal, targetMuscle, activity, lang ->
+                                onUpdateProfile = { fullName, username, phone, age, gender, weight, height, goal, targetMuscle, activity, lang ->
                                     viewModel.saveProfile(
                                         fullName = fullName,
+                                        username = username,
                                         phoneNumber = phone,
                                         age = age,
                                         gender = gender,
@@ -620,6 +634,7 @@ private fun EthioFitnessMainShell(
             strings = strings,
             userEmail = profile.email,
             userPhone = profile.phoneNumber,
+            userUsername = profile.username,
             initialSelectedTier = preselectedPlanTier,
             isSubmitting = isSubmittingPayment,
             isPendingVerification = subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION,
@@ -639,7 +654,8 @@ private fun EthioFitnessMainShell(
                         tier = chosenTier,
                         cycle = chosenCycle,
                         userEmail = profile.email,
-                        userPhone = profile.phoneNumber
+                        userPhone = profile.phoneNumber,
+                        userUsername = profile.username
                     )
                 }
             }

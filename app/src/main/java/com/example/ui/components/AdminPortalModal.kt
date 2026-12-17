@@ -83,6 +83,7 @@ import com.example.model.VerificationRequest
 private data class AdminVerifyTarget(
     val userId: String,
     val fullName: String,
+    val username: String,
     val phoneNumber: String,
     val email: String,
     val suggestedTier: PlanTier,
@@ -277,6 +278,7 @@ fun AdminPortalModal(
                 }
 
                 val q = searchQuery.trim().lowercase()
+                val qHandle = q.removePrefix("@")
 
                 if (selectedTab == 0) {
                     when (usersState) {
@@ -285,6 +287,7 @@ fun AdminPortalModal(
                         is UiState.Success -> {
                             val filtered = usersState.data.filter { u ->
                                 q.isEmpty() ||
+                                    u.username.lowercase().contains(qHandle) ||
                                     u.phoneNumber.lowercase().contains(q) ||
                                     u.fullName.lowercase().contains(q) ||
                                     u.email.lowercase().contains(q)
@@ -309,7 +312,11 @@ fun AdminPortalModal(
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
                                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                                Text(u.fullName.ifBlank { "Unnamed" }, fontWeight = FontWeight.Bold)
+                                                val displayName = buildString {
+                                                    append(u.fullName.ifBlank { "Unnamed" })
+                                                    if (u.username.isNotBlank()) append(" (@${u.username})")
+                                                }
+                                                Text(displayName, fontWeight = FontWeight.Bold)
                                                 Text(u.phoneNumber, style = MaterialTheme.typography.bodyMedium)
                                                 Text(u.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                                 Text(
@@ -330,6 +337,7 @@ fun AdminPortalModal(
                                                     verifyTarget = AdminVerifyTarget(
                                                         userId = u.userId.ifBlank { u.id },
                                                         fullName = u.fullName,
+                                                        username = u.username,
                                                         phoneNumber = u.phoneNumber,
                                                         email = u.email,
                                                         suggestedTier = PlanTier.fromRaw(u.requestedPlanTier).let {
@@ -358,6 +366,7 @@ fun AdminPortalModal(
                         is UiState.Success -> {
                             val filteredReqs = requestsState.data.filter { r ->
                                 q.isEmpty() ||
+                                    r.username.lowercase().contains(qHandle) ||
                                     r.phoneNumber.lowercase().contains(q) ||
                                     r.fullName.lowercase().contains(q) ||
                                     r.email.lowercase().contains(q)
@@ -386,7 +395,11 @@ fun AdminPortalModal(
                                                 verticalAlignment = Alignment.CenterVertically
                                             ) {
                                                 Column(modifier = Modifier.weight(1f)) {
-                                                    Text(req.fullName, fontWeight = FontWeight.Bold)
+                                                    val reqDisplay = buildString {
+                                                        append(req.fullName)
+                                                        if (req.username.isNotBlank()) append(" (@${req.username})")
+                                                    }
+                                                    Text(reqDisplay, fontWeight = FontWeight.Bold)
                                                     Text("${req.phoneNumber} • ${req.email}", style = MaterialTheme.typography.bodySmall)
                                                     Text(
                                                         text = "Requested: ${req.requestedPlanTier.uppercase()} (${req.requestedBillingCycle ?: "monthly"}) • ${req.amountEtb ?: 300} ETB • ${req.status}",
@@ -399,6 +412,7 @@ fun AdminPortalModal(
                                                         verifyTarget = AdminVerifyTarget(
                                                             userId = req.userId.ifBlank { req.id },
                                                             fullName = req.fullName,
+                                                            username = req.username,
                                                             phoneNumber = req.phoneNumber,
                                                             email = req.email,
                                                             suggestedTier = PlanTier.fromRaw(req.requestedPlanTier).let {
@@ -462,7 +476,8 @@ fun AdminPortalModal(
             title = { Text("Verify ${target.fullName}") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("${target.phoneNumber}\n${target.email}", style = MaterialTheme.typography.bodyMedium)
+                    val userPrefix = if (target.username.isNotBlank()) "@${target.username}\n" else ""
+                    Text("$userPrefix${target.phoneNumber}\n${target.email}", style = MaterialTheme.typography.bodyMedium)
 
                     Text("Subscription Tier", style = MaterialTheme.typography.labelLarge)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {

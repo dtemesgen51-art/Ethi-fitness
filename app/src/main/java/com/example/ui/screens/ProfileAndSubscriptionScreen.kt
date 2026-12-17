@@ -78,6 +78,7 @@ fun ProfileAndSubscriptionScreen(
     onLanguageSelected: (AppLanguage) -> Unit,
     onUpdateProfile: (
         fullName: String,
+        username: String,
         phoneNumber: String,
         age: Int,
         gender: String,
@@ -96,7 +97,15 @@ fun ProfileAndSubscriptionScreen(
     onOpenUpgradeModal: (PlanTier) -> Unit,
     onSignOut: () -> Unit
 ) {
+    val context = androidx.compose.ui.platform.LocalContext.current
     var fullName by remember(profile.fullName) { mutableStateOf(profile.fullName) }
+    var username by remember(profile.username, profile.email, profile.fullName) {
+        mutableStateOf(
+            profile.username.ifBlank {
+                EthioFitnessRules.suggestUsername(profile.email, profile.fullName)
+            }
+        )
+    }
     var phoneNumber by remember(profile.phoneNumber) { mutableStateOf(profile.phoneNumber) }
     var ageText by remember(profile.age) { mutableStateOf(profile.age.toString()) }
     var weightText by remember(profile.weightKg) { mutableStateOf(profile.weightKg.toString()) }
@@ -121,7 +130,7 @@ fun ProfileAndSubscriptionScreen(
     val genderOptions = listOf("Male", "Female")
     val goalOptions = EthioFitnessRules.GOAL_OPTIONS
     val activityOptions = listOf("Sedentary", "Lightly Active", "Moderately Active", "Very Active")
-    val keystoreActive = remember { SecurityEncryptionHelper.isKeystoreEncryptionActive() }
+    val keystoreActive = remember(context) { SecurityEncryptionHelper.isKeystoreEncryptionActive(context) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -457,6 +466,18 @@ fun ProfileAndSubscriptionScreen(
                             modifier = Modifier.fillMaxWidth()
                         )
                         OutlinedTextField(
+                            value = username,
+                            onValueChange = { raw ->
+                                username = raw.lowercase().replace(" ", "_").take(24)
+                            },
+                            label = { Text(strings.usernameLabel) },
+                            prefix = { Text("@") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("profile_username_input")
+                        )
+                        OutlinedTextField(
                             value = phoneNumber,
                             onValueChange = { phoneNumber = it },
                             label = { Text(strings.phoneLabel) },
@@ -567,11 +588,14 @@ fun ProfileAndSubscriptionScreen(
                         Button(
                             onClick = {
                                 val normalizedPhone = EthioFitnessRules.normalizePhoneNumber(phoneNumber)
+                                val cleanUsername = EthioFitnessRules.normalizeUsername(username)
                                 val age = ageText.toIntOrNull()
                                 val weight = weightText.toDoubleOrNull()
                                 val height = heightText.toDoubleOrNull()
                                 validationError = when {
                                     fullName.trim().length < 2 -> "Full name must be at least 2 characters."
+                                    !EthioFitnessRules.isValidUsername(cleanUsername) ->
+                                        "Username must be 3-24 characters (letters, numbers, or _)."
                                     !EthioFitnessRules.isValidEthiopianPhone(normalizedPhone) ->
                                         "Invalid Ethiopian phone (09XXXXXXXX or +2519XXXXXXXX)."
                                     age == null || age !in 13..100 -> "Age must be 13-100."
@@ -582,6 +606,7 @@ fun ProfileAndSubscriptionScreen(
                                 if (validationError == null) {
                                     onUpdateProfile(
                                         fullName.trim(),
+                                        cleanUsername,
                                         normalizedPhone,
                                         age!!,
                                         gender,

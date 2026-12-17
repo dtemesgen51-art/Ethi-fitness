@@ -7,6 +7,7 @@
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID" },
         "fullName": { "type": "string" },
+        "username": { "type": "string", "description": "Unique lowercase handle" },
         "phoneNumber": { "type": "string" },
         "email": { "type": "string" },
         "age": { "type": "integer" },
@@ -101,6 +102,7 @@
       "properties": {
         "userId": { "type": "string" },
         "fullName": { "type": "string" },
+        "username": { "type": "string" },
         "email": { "type": "string" },
         "phoneNumber": { "type": "string" },
         "paymentMethod": { "type": "string" },
@@ -135,6 +137,18 @@
     "/verification_requests/{userId}": {
       "schema": { "$ref": "#/entities/VerificationRequest" },
       "description": "Telebirr subscription verification queue"
+    },
+    "/usernames/{username}": {
+      "schema": {
+        "title": "UsernameClaim",
+        "type": "object",
+        "properties": {
+          "userId": { "type": "string" },
+          "updatedAt": { "type": "string", "format": "date-time" }
+        },
+        "required": ["userId", "updatedAt"]
+      },
+      "description": "Global unique username ownership registry"
     }
   }
 }

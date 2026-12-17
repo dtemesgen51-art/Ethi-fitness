@@ -25,6 +25,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.rounded.AlternateEmail
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.LocalHospital
@@ -72,6 +73,7 @@ fun OnboardingScreen(
     onLanguageSelected: (AppLanguage) -> Unit,
     onSubmitProfile: (
         fullName: String,
+        username: String,
         phoneNumber: String,
         age: Int,
         gender: String,
@@ -88,6 +90,9 @@ fun OnboardingScreen(
     onSignOut: () -> Unit
 ) {
     var fullName by remember { mutableStateOf(initialFullName) }
+    var username by remember(email, initialFullName) {
+        mutableStateOf(EthioFitnessRules.suggestUsername(email, initialFullName))
+    }
     var phoneNumber by remember { mutableStateOf("") }
     var ageText by remember { mutableStateOf("26") }
     var weightText by remember { mutableStateOf("70") }
@@ -229,6 +234,22 @@ fun OnboardingScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("onboarding_full_name_input")
+                )
+
+                OutlinedTextField(
+                    value = username,
+                    onValueChange = { raw ->
+                        username = raw.lowercase().replace(" ", "_").take(24)
+                    },
+                    label = { Text(strings.usernameLabel) },
+                    placeholder = { Text("abebe_fit") },
+                    prefix = { Text("@") },
+                    leadingIcon = { Icon(Icons.Rounded.AlternateEmail, contentDescription = null) },
+                    supportingText = { Text("3-24 chars: letters, numbers, or _ (unique)") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("onboarding_username_input")
                 )
 
                 OutlinedTextField(
@@ -423,6 +444,7 @@ fun OnboardingScreen(
                 Button(
                     onClick = {
                         val trimmedName = fullName.trim()
+                        val cleanUsername = EthioFitnessRules.normalizeUsername(username)
                         val normalizedPhone = EthioFitnessRules.normalizePhoneNumber(phoneNumber)
                         val age = ageText.toIntOrNull()
                         val weight = weightText.toDoubleOrNull()
@@ -430,6 +452,8 @@ fun OnboardingScreen(
 
                         validationError = when {
                             trimmedName.length < 2 -> "Please enter your full name (at least 2 characters)."
+                            !EthioFitnessRules.isValidUsername(cleanUsername) ->
+                                "Username must be 3 to 24 characters using letters, numbers, or underscore (_)."
                             !EthioFitnessRules.isValidEthiopianPhone(normalizedPhone) ->
                                 "Please enter a valid Ethiopian phone number (09XXXXXXXX or +2519XXXXXXXX)."
                             age == null || age !in 13..100 -> "Age must be between 13 and 100."
@@ -441,6 +465,7 @@ fun OnboardingScreen(
                         if (validationError == null) {
                             onSubmitProfile(
                                 trimmedName,
+                                cleanUsername,
                                 normalizedPhone,
                                 age!!,
                                 gender,

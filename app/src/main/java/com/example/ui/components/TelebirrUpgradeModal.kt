@@ -86,6 +86,7 @@ fun TelebirrUpgradeModal(
     strings: LocalizedStrings,
     userEmail: String,
     userPhone: String,
+    userUsername: String = "",
     initialSelectedTier: PlanTier = PlanTier.PREMIUM,
     isSubmitting: Boolean,
     isPendingVerification: Boolean,
@@ -354,8 +355,9 @@ fun TelebirrUpgradeModal(
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
+                            val usernameLine = if (userUsername.isNotBlank()) "Username: @$userUsername\n" else ""
                             Text(
-                                text = "Email: $userEmail\nPhone: $userPhone",
+                                text = "${usernameLine}Email: $userEmail\nPhone: $userPhone",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -650,34 +652,86 @@ private fun readReceiptAttachment(context: Context, uri: Uri): ReceiptAttachment
             val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
             if (cursor.moveToFirst()) {
                 if (nameIdx >= 0) fileName = cursor.getString(nameIdx) ?: fileName
-                if (sizeIdx >= 0) sizeBytes = cursor.getLong(sizeIdx)
+                if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) sizeBytes = cursor.getLong(sizeIdx)
             }
         }
         val mime = resolver.getType(uri) ?: "image/jpeg"
+
+        // Always enforce real byte size up to 10 MB + 1 even if DocumentProvider reports 0
+        if (sizeBytes <= 0L) {
+            resolver.openInputStream(uri)?.use { stream ->
+                val buf = ByteArray(16 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = stream.read(buf)
+                    if (read <= 0) break
+                    total += read
+                    if (total > EthioFitnessRules.MAX_RECEIPT_SIZE_BYTES) {
+                        sizeBytes = total
+                        break
+                    }
+                }
+                if (sizeBytes <= 0L) sizeBytes = total
+            }
+        }
+
+        if (sizeBytes > EthioFitnessRules.MAX_RECEIPT_SIZE_BYTES) {
+            return ReceiptAttachmentInfo(
+                uri = uri,
+                fileName = fileName,
+                mimeType = mime,
+                sizeBytes = sizeBytes,
+                previewBase64 = null,
+                previewBitmap = null
+            )
+        }
+
         var previewBitmap: Bitmap? = null
         var previewB64: String? = null
-        if (mime.startsWith("image/") && sizeBytes <= EthioFitnessRules.MAX_RECEIPT_SIZE_BYTES) {
+        if (mime.startsWith("image/")) {
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             resolver.openInputStream(uri)?.use { stream ->
-                val raw = BitmapFactory.decodeStream(stream)
-                if (raw != null) {
-                    val maxDim = 480
-                    val largest = max(raw.width, raw.height)
-                    val scaled = if (largest > maxDim) {
-                        val ratio = maxDim.toFloat() / largest.toFloat()
-                        Bitmap.createScaledBitmap(
-                            raw,
-                            (raw.width * ratio).toInt().coerceAtLeast(1),
-                            (raw.height * ratio).toInt().coerceAtLeast(1),
-                            true
-                        )
-                    } else {
-                        raw
-                    }
-                    previewBitmap = scaled
-                    val baos = ByteArrayOutputStream()
-                    scaled.compress(Bitmap.CompressFormat.JPEG, 70, baos)
-                    previewB64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            var sampleSize = 1
+            val maxDim = 480
+            while ((boundsOpts.outWidth / sampleSize) > maxDim * 2 || (boundsOpts.outHeight / sampleSize) > maxDim * 2) {
+                sampleSize *= 2
+            }
+            val decodeOpts = BitmapFactory.Options().apply {
+                inSampleSize = sampleSize
+                inPreferredConfig = Bitmap.Config.ARGB_8888
+            }
+            val sampled = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            }
+            if (sampled != null) {
+                val largest = max(sampled.width, sampled.height)
+                val scaled = if (largest > maxDim) {
+                    val ratio = maxDim.toFloat() / largest.toFloat()
+                    Bitmap.createScaledBitmap(
+                        sampled,
+                        (sampled.width * ratio).toInt().coerceAtLeast(1),
+                        (sampled.height * ratio).toInt().coerceAtLeast(1),
+                        true
+                    )
+                } else {
+                    sampled
                 }
+                previewBitmap = scaled
+                var quality = 72
+                var encoded: String? = null
+                while (quality >= 30) {
+                    val baos = ByteArrayOutputStream()
+                    scaled.compress(Bitmap.CompressFormat.JPEG, quality, baos)
+                    val candidate = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+                    if (candidate.length <= 330_000 || quality == 30) {
+                        encoded = candidate.take(330_000)
+                        break
+                    }
+                    quality -= 15
+                }
+                previewB64 = encoded
             }
         }
         ReceiptAttachmentInfo(
@@ -699,11 +753,14 @@ fun shareReceiptToTelegram(
     tier: PlanTier,
     cycle: BillingCycle,
     userEmail: String,
-    userPhone: String
+    userPhone: String,
+    userUsername: String = ""
 ) {
     val priceEtb = EthioFitnessRules.priceEtbFor(tier, cycle)
+    val userLine = if (userUsername.isNotBlank()) "Username: @$userUsername\n" else ""
     val verificationNote = "EthioFitness Subscription Verification\n" +
         "Plan: ${tier.label} (${cycle.label}) - $priceEtb ETB\n" +
+        userLine +
         "Email: $userEmail\n" +
         "Phone: $userPhone\n" +
         "Telegram: ${EthioFitnessRules.TELEGRAM_VERIFY_HANDLE}"
@@ -712,38 +769,48 @@ fun shareReceiptToTelegram(
     clipboard.setPrimaryClip(ClipData.newPlainText("EthioFitness Verification Details", verificationNote))
 
     if (receipt != null) {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+        val shareClip = ClipData.newRawUri("Telebirr Receipt", receipt.uri)
+        val telegramIntent = Intent(Intent.ACTION_SEND).apply {
             type = receipt.mimeType.ifBlank { "image/*" }
             putExtra(Intent.EXTRA_STREAM, receipt.uri)
             putExtra(Intent.EXTRA_TEXT, verificationNote)
+            clipData = shareClip
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             setPackage("org.telegram.messenger")
         }
         try {
-            context.startActivity(shareIntent)
+            context.startActivity(telegramIntent)
             return
         } catch (_: Exception) {
-            // Telegram package not installed directly; fall back to generic share sheet or web link
             val genericShare = Intent(Intent.ACTION_SEND).apply {
                 type = receipt.mimeType.ifBlank { "image/*" }
                 putExtra(Intent.EXTRA_STREAM, receipt.uri)
                 putExtra(Intent.EXTRA_TEXT, verificationNote)
+                clipData = shareClip
                 addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
             try {
-                context.startActivity(Intent.createChooser(genericShare, "Send Receipt to @Ethiofitnesset"))
+                val chooser = Intent.createChooser(genericShare, "Send Receipt to @Ethiofitnesset").apply {
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+                }
+                context.startActivity(chooser)
                 return
             } catch (_: Exception) {
-                // Fall through to browser link
+                // Fall through to URL link with prefilled message
             }
         }
     }
 
-    openTelegramVerificationLink(context)
+    openTelegramVerificationLink(context, verificationNote)
 }
 
-fun openTelegramVerificationLink(context: Context) {
-    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(EthioFitnessRules.TELEGRAM_VERIFY_URL)).apply {
+fun openTelegramVerificationLink(context: Context, prefillMessage: String? = null) {
+    val targetUrl = if (!prefillMessage.isNullOrBlank()) {
+        "${EthioFitnessRules.TELEGRAM_VERIFY_URL}?text=${Uri.encode(prefillMessage)}"
+    } else {
+        EthioFitnessRules.TELEGRAM_VERIFY_URL
+    }
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(targetUrl)).apply {
         addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     }
     try {

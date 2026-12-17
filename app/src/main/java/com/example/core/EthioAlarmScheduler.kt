@@ -80,7 +80,8 @@ object EthioNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_REMINDERS)
-            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setSmallIcon(R.drawable.ic_stat_ethiofitness)
+            .setColor(0xFF0B6E4F.toInt())
             .setContentTitle(title)
             .setContentText(body)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
@@ -88,7 +89,10 @@ object EthioNotificationHelper {
             .setContentIntent(contentIntent)
             .build()
 
-        NotificationManagerCompat.from(context).notify(1000 + alarmId, notification)
+        try {
+            NotificationManagerCompat.from(context).notify(1000 + alarmId, notification)
+        } catch (_: SecurityException) {
+        }
     }
 
     fun showOtpReadyNotification(context: Context, planLabel: String, otpCode: String) {
@@ -106,7 +110,8 @@ object EthioNotificationHelper {
         )
 
         val notification = NotificationCompat.Builder(context, CHANNEL_SUBSCRIPTION_OTP)
-            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setSmallIcon(R.drawable.ic_stat_ethiofitness)
+            .setColor(0xFF0B6E4F.toInt())
             .setContentTitle("EthioFitness Activation OTP Ready")
             .setContentText("Enter your 1-time OTP ($otpCode) in Profile & Account to start your $planLabel plan.")
             .setStyle(
@@ -119,7 +124,10 @@ object EthioNotificationHelper {
             .setContentIntent(contentIntent)
             .build()
 
-        NotificationManagerCompat.from(context).notify(9001, notification)
+        try {
+            NotificationManagerCompat.from(context).notify(9001, notification)
+        } catch (_: SecurityException) {
+        }
     }
 }
 

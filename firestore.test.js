@@ -23,6 +23,7 @@ function validProfile(uid, email = "alice@example.com") {
   return {
     userId: uid,
     fullName: "Abebe Bikila",
+    username: `user_${uid.toLowerCase().slice(0, 12)}`,
     phoneNumber: "+251911223344",
     email,
     age: 27,
@@ -397,3 +398,45 @@ test("Meal logs (with 2.1 full nutrients) and Workout logs enforce strict per-us
     })
   );
 });
+
+test("Unique usernames registry allows owner claim/release and blocks stealing another user's username", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const ts = new Date(Date.now() - 1000);
+
+  // Alice claims @ethio_runner
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("ethio_runner").set({
+      userId: ALICE_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // Bob cannot claim already-taken @ethio_runner or delete Alice's claim
+  await assertFails(
+    bobDb.collection("usernames").doc("ethio_runner").set({
+      userId: BOB_UID,
+      updatedAt: ts,
+    })
+  );
+  await assertFails(
+    bobDb.collection("usernames").doc("ethio_runner").delete()
+  );
+
+  // Invalid format username is rejected
+  await assertFails(
+    bobDb.collection("usernames").doc("Bad Handle!").set({
+      userId: BOB_UID,
+      updatedAt: ts,
+    })
+  );
+
+  // Listing all usernames is denied to prevent enumeration
+  await assertFails(bobDb.collection("usernames").get());
+
+  // Alice can release her old username
+  await assertSucceeds(
+    aliceDb.collection("usernames").doc("ethio_runner").delete()
+  );
+});
+

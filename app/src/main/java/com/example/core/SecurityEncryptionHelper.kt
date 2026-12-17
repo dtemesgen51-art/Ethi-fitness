@@ -12,6 +12,7 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 
 object SecurityEncryptionHelper {
     private const val TAG = "EthioSecurityVault"
@@ -19,13 +20,15 @@ object SecurityEncryptionHelper {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
     private const val TRANSFORMATION = "AES/GCM/NoPadding"
     private const val PREFS_NAME = "ethiofitness_encrypted_vault"
+    private const val FALLBACK_KEY_PREF = "enc_fallback_aes256_b64"
     private const val KEY_MEDICAL_PREFIX = "enc_medical_"
+    private const val KEY_PROFILE_CACHE_PREFIX = "enc_profile_meta_"
     private const val KEY_ALARMS = "enc_alarms_json"
 
     // Salted SHA-256 verification digest for the owner's Admin unlock passcode.
     private const val ADMIN_SALT = "EthioFitAdminSalt_v1:"
     private const val ADMIN_PASSCODE_SHA256_HEX =
-        "42bfe9864bdd035aefed44ba6da5ce09019cad69afb51d4169172084a9491148"
+        "c5529b7e8b604201c922798a883877d4cbf5d7123a8c15ecb5c723ce655ffcda"
 
     fun verifyAdminPasscode(input: String): Boolean {
         val candidateBytes = MessageDigest.getInstance("SHA-256")
@@ -43,26 +46,28 @@ object SecurityEncryptionHelper {
         return "EF-$body"
     }
 
-    fun isKeystoreEncryptionActive(): Boolean {
+    fun isKeystoreEncryptionActive(context: Context? = null): Boolean {
         return try {
-            getOrCreateSecretKey() != null
+            resolveSecretKey(context) != null
         } catch (_: Exception) {
             false
         }
     }
 
     fun saveEncryptedString(context: Context, key: String, plainText: String) {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val encrypted = encrypt(plainText)
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val encrypted = encrypt(plainText, appCtx)
         if (encrypted != null) {
             prefs.edit().putString(key, encrypted).apply()
         }
     }
 
     fun readEncryptedString(context: Context, key: String): String? {
-        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val appCtx = context.applicationContext
+        val prefs = appCtx.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         val encoded = prefs.getString(key, null) ?: return null
-        return decrypt(encoded)
+        return decrypt(encoded, appCtx)
     }
 
     fun saveEncryptedMedicalCache(
@@ -75,6 +80,18 @@ object SecurityEncryptionHelper {
         saveEncryptedString(context, "$KEY_MEDICAL_PREFIX$uid", combined)
     }
 
+    fun saveEncryptedProfileSnapshot(
+        context: Context,
+        uid: String,
+        username: String,
+        phoneNumber: String,
+        email: String
+    ) {
+        val combined = listOf(username, phoneNumber, email)
+            .joinToString("|") { it.replace("|", " ") }
+        saveEncryptedString(context, "$KEY_PROFILE_CACHE_PREFIX$uid", combined)
+    }
+
     fun saveEncryptedAlarms(context: Context, serializedAlarms: String) {
         saveEncryptedString(context, KEY_ALARMS, serializedAlarms)
     }
@@ -83,9 +100,9 @@ object SecurityEncryptionHelper {
         return readEncryptedString(context, KEY_ALARMS)
     }
 
-    fun encrypt(plainText: String): String? {
+    fun encrypt(plainText: String, context: Context? = null): String? {
         return try {
-            val key = getOrCreateSecretKey() ?: return null
+            val key = resolveSecretKey(context) ?: return null
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.ENCRYPT_MODE, key)
             val iv = cipher.iv
@@ -94,20 +111,41 @@ object SecurityEncryptionHelper {
             val dataB64 = Base64.encodeToString(cipherBytes, Base64.NO_WRAP)
             "v1:$ivB64:$dataB64"
         } catch (e: Exception) {
-            Log.w(TAG, "Encryption skipped: ${e.message}")
-            null
+            Log.w(TAG, "Primary key encrypt retry: ${e.message}")
+            encryptWithFallbackKey(plainText, context)
         }
     }
 
-    fun decrypt(payload: String): String? {
+    fun decrypt(payload: String, context: Context? = null): String? {
+        val parts = payload.split(":")
+        if (parts.size != 3 || parts[0] != "v1") return null
+        val iv = try {
+            Base64.decode(parts[1], Base64.NO_WRAP)
+        } catch (_: Exception) {
+            return null
+        }
+        val cipherBytes = try {
+            Base64.decode(parts[2], Base64.NO_WRAP)
+        } catch (_: Exception) {
+            return null
+        }
+
+        // Try AndroidKeyStore key first, then app-private AES-256 fallback key
+        try {
+            val key = getOrCreateKeystoreSecretKey()
+            if (key != null) {
+                val cipher = Cipher.getInstance(TRANSFORMATION)
+                cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+                return String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Keystore decrypt fallback: ${e.message}")
+        }
+
         return try {
-            val parts = payload.split(":")
-            if (parts.size != 3 || parts[0] != "v1") return null
-            val iv = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipherBytes = Base64.decode(parts[2], Base64.NO_WRAP)
-            val key = getOrCreateSecretKey() ?: return null
+            val fallback = getOrCreateFallbackKey(context) ?: return null
             val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(128, iv))
+            cipher.init(Cipher.DECRYPT_MODE, fallback, GCMParameterSpec(128, iv))
             String(cipher.doFinal(cipherBytes), Charsets.UTF_8)
         } catch (e: Exception) {
             Log.w(TAG, "Decryption skipped: ${e.message}")
@@ -115,21 +153,68 @@ object SecurityEncryptionHelper {
         }
     }
 
-    private fun getOrCreateSecretKey(): SecretKey? {
-        val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
-        val existing = (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
-        if (existing != null) return existing
+    private fun encryptWithFallbackKey(plainText: String, context: Context?): String? {
+        return try {
+            val key = getOrCreateFallbackKey(context) ?: return null
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, key)
+            val ivB64 = Base64.encodeToString(cipher.iv, Base64.NO_WRAP)
+            val dataB64 = Base64.encodeToString(cipher.doFinal(plainText.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+            "v1:$ivB64:$dataB64"
+        } catch (e: Exception) {
+            Log.w(TAG, "Fallback encryption failed: ${e.message}")
+            null
+        }
+    }
 
-        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-        val spec = KeyGenParameterSpec.Builder(
-            KEY_ALIAS,
-            KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-        )
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        generator.init(spec)
-        return generator.generateKey()
+    private fun resolveSecretKey(context: Context?): SecretKey? {
+        return getOrCreateKeystoreSecretKey() ?: getOrCreateFallbackKey(context)
+    }
+
+    private fun getOrCreateKeystoreSecretKey(): SecretKey? {
+        return try {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.secretKey
+            if (existing != null) return existing
+
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build()
+            generator.init(spec)
+            generator.generateKey()
+        } catch (e: Exception) {
+            Log.w(TAG, "AndroidKeyStore unavailable, using AES-256 fallback: ${e.message}")
+            try {
+                val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+                if (keyStore.containsAlias(KEY_ALIAS)) {
+                    keyStore.deleteEntry(KEY_ALIAS)
+                }
+            } catch (_: Exception) {
+            }
+            null
+        }
+    }
+
+    private fun getOrCreateFallbackKey(context: Context?): SecretKey? {
+        if (context == null) return null
+        val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val existingB64 = prefs.getString(FALLBACK_KEY_PREF, null)
+        if (!existingB64.isNullOrBlank()) {
+            return try {
+                val bytes = Base64.decode(existingB64, Base64.NO_WRAP)
+                SecretKeySpec(bytes, "AES")
+            } catch (_: Exception) {
+                null
+            }
+        }
+        val keyBytes = ByteArray(32).apply { SecureRandom().nextBytes(this) }
+        prefs.edit().putString(FALLBACK_KEY_PREF, Base64.encodeToString(keyBytes, Base64.NO_WRAP)).apply()
+        return SecretKeySpec(keyBytes, "AES")
     }
 }

@@ -65,6 +65,25 @@ object EthioFitnessRules {
     )
 
     private val ethiopianPhoneRegex = Regex("^(\\+251[79][0-9]{8}|0[79][0-9]{8})$")
+    private val usernameRegex = Regex("^[a-z0-9_]{3,24}$")
+
+    fun normalizeUsername(raw: String): String {
+        return raw.trim().removePrefix("@").lowercase(Locale.US)
+    }
+
+    fun isValidUsername(raw: String): Boolean {
+        return usernameRegex.matches(normalizeUsername(raw))
+    }
+
+    fun suggestUsername(email: String, fullName: String): String {
+        val seed = email.substringBefore("@").ifBlank { fullName }
+            .lowercase(Locale.US)
+            .replace(Regex("[^a-z0-9_]"), "_")
+            .trim('_')
+            .replace(Regex("_+"), "_")
+        val safe = seed.ifBlank { "ethiofit" }.take(24)
+        return if (safe.length < 3) "${safe}_fit".take(24) else safe
+    }
 
     fun priceEtbFor(tier: PlanTier, cycle: BillingCycle): Int = when (tier) {
         PlanTier.ECONOMY -> if (cycle == BillingCycle.ANNUAL) ECONOMY_ANNUAL_ETB else ECONOMY_MONTHLY_ETB

@@ -169,6 +169,7 @@ class EthioFitnessRepository(
 
     suspend fun saveUserProfile(
         fullName: String,
+        usernameRaw: String,
         phoneNumberRaw: String,
         email: String,
         age: Int,
@@ -187,7 +188,11 @@ class EthioFitnessRepository(
         return try {
             val uid = requireUserId()
             val normalizedPhone = EthioFitnessRules.normalizePhoneNumber(phoneNumberRaw)
+            val cleanUsername = EthioFitnessRules.normalizeUsername(usernameRaw)
             require(fullName.trim().length in 2..80) { "Full name must be 2 to 80 characters." }
+            require(EthioFitnessRules.isValidUsername(cleanUsername)) {
+                "Username must be 3 to 24 characters using lowercase letters, numbers, or underscore (_)."
+            }
             require(EthioFitnessRules.isValidEthiopianPhone(normalizedPhone)) {
                 "Enter a valid Ethiopian phone number (09..., 07..., or +251...)."
             }
@@ -216,16 +221,42 @@ class EthioFitnessRepository(
                     condition = cleanCondition.orEmpty(),
                     medications = cleanMeds.orEmpty()
                 )
+                SecurityEncryptionHelper.saveEncryptedProfileSnapshot(
+                    context = it,
+                    uid = uid,
+                    username = cleanUsername,
+                    phoneNumber = normalizedPhone,
+                    email = email.trim()
+                )
             }
 
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
             val existingSnapshot = docRef.get().await()
+            val oldUsername = existingSnapshot.getString("username")?.let { EthioFitnessRules.normalizeUsername(it) }.orEmpty()
 
+            // Claim unique /usernames/{username} lock document before saving profile
+            if (!existingSnapshot.exists() || oldUsername != cleanUsername) {
+                val unameRef = db.collection("usernames").document(cleanUsername)
+                docPath = unameRef.path
+                val unameSnap = unameRef.get().await()
+                if (unameSnap.exists() && unameSnap.getString("userId") != uid) {
+                    throw IllegalArgumentException("Username @$cleanUsername is already taken. Please choose another.")
+                }
+                unameRef.set(
+                    mapOf(
+                        "userId" to uid,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
+
+            docPath = docRef.path
             if (!existingSnapshot.exists()) {
                 val createPayload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "fullName" to fullName.trim(),
+                    "username" to cleanUsername,
                     "phoneNumber" to normalizedPhone,
                     "email" to email.trim(),
                     "age" to age,
@@ -251,6 +282,7 @@ class EthioFitnessRepository(
             } else {
                 val updatePayload = mutableMapOf<String, Any?>(
                     "fullName" to fullName.trim(),
+                    "username" to cleanUsername,
                     "phoneNumber" to normalizedPhone,
                     "age" to age,
                     "gender" to gender,
@@ -268,6 +300,14 @@ class EthioFitnessRepository(
                     "updatedAt" to FieldValue.serverTimestamp()
                 ).filterValues { it != null }.mapValues { it.value!! }
                 docRef.update(updatePayload).await()
+
+                // Release previous username lock after profile update succeeds
+                if (oldUsername.isNotEmpty() && oldUsername != cleanUsername) {
+                    try {
+                        db.collection("usernames").document(oldUsername).delete().await()
+                    } catch (_: Exception) {
+                    }
+                }
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -531,6 +571,7 @@ class EthioFitnessRepository(
                 val payload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "fullName" to profile.fullName.ifBlank { "EthioFitness User" },
+                    "username" to profile.username.takeIf { it.isNotBlank() },
                     "email" to profile.email,
                     "phoneNumber" to profile.phoneNumber,
                     "paymentMethod" to "Telebirr",
@@ -550,6 +591,7 @@ class EthioFitnessRepository(
             } else {
                 val payload = mutableMapOf<String, Any?>(
                     "fullName" to profile.fullName.ifBlank { "EthioFitness User" },
+                    "username" to profile.username.takeIf { it.isNotBlank() },
                     "phoneNumber" to profile.phoneNumber,
                     "requestedPlanTier" to selectedTier.wireValue,
                     "requestedBillingCycle" to billingCycle.wireValue,

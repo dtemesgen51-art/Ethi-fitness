@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -158,23 +159,31 @@ class EthioFitnessViewModel(
     private var languagePersistJob: Job? = null
     private var lastNotifiedOtpCode: String? = null
 
+    private val _retryTrigger = MutableStateFlow(0)
+
+    fun retryInitialLoad() {
+        _retryTrigger.value += 1
+    }
+
     val userProfileState: StateFlow<UiState<UserProfile?>> =
-        repository.observeUserProfile(currentUserId)
-            .toUiStateFlow("Failed to load profile")
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
-            )
+        _retryTrigger.flatMapLatest {
+            repository.observeUserProfile(currentUserId)
+                .toUiStateFlow("Failed to load profile")
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val verificationRequestState: StateFlow<UiState<VerificationRequest?>> =
-        repository.observeVerificationRequest(currentUserId)
-            .toUiStateFlow("Failed to load verification status")
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-                initialValue = UiState.Loading
-            )
+        _retryTrigger.flatMapLatest {
+            repository.observeVerificationRequest(currentUserId)
+                .toUiStateFlow("Failed to load verification status")
+        }.stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
 
     val todayMealsState: StateFlow<UiState<List<MealLog>>> =
         repository.observeTodayMeals(currentUserId, dateKey)
@@ -331,6 +340,7 @@ class EthioFitnessViewModel(
 
     fun saveProfile(
         fullName: String,
+        username: String,
         phoneNumber: String,
         age: Int,
         gender: String,
@@ -349,7 +359,11 @@ class EthioFitnessViewModel(
         LanguagePreferences.saveLanguage(getApplication(), preferredLanguage)
 
         val currentProfile = (userProfileState.value as? UiState.Success)?.data
-        val resolvedMuscle = targetMuscleGroup ?: currentProfile?.targetMuscleGroup
+        val resolvedMuscle = if (fitnessGoal == "Muscle Gain") {
+            targetMuscleGroup ?: currentProfile?.targetMuscleGroup ?: "Abs"
+        } else {
+            null
+        }
         val resolvedCondition = medicalCondition ?: currentProfile?.medicalCondition
         val resolvedMeds = medications ?: currentProfile?.medications
         val resolvedBudget = mealBudgetTier?.wireValue
@@ -360,6 +374,7 @@ class EthioFitnessViewModel(
             _isSavingProfile.value = true
             val result = repository.saveUserProfile(
                 fullName = fullName,
+                usernameRaw = username,
                 phoneNumberRaw = phoneNumber,
                 email = userEmail,
                 age = age,

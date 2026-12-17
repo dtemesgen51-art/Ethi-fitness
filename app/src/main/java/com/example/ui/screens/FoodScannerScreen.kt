@@ -96,7 +96,8 @@ fun FoodScannerScreen(
     onAnalyzeBitmap: (Bitmap) -> Unit,
     onResetScanner: () -> Unit,
     onLogMeal: (FoodAnalysisResult, String) -> Unit,
-    onOpenUpgradeModal: (PlanTier) -> Unit
+    onOpenUpgradeModal: (PlanTier) -> Unit,
+    onScannerError: (String) -> Unit = {}
 ) {
     val context = LocalContext.current
     var hasCameraPermission by remember {
@@ -118,19 +119,40 @@ fun FoodScannerScreen(
             try {
                 val bitmap = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     val source = ImageDecoder.createSource(context.contentResolver, uri)
-                    ImageDecoder.decodeBitmap(source) { decoder, _, _ ->
+                    ImageDecoder.decodeBitmap(source) { decoder, info, _ ->
+                        decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
                         decoder.isMutableRequired = true
+                        val maxSide = maxOf(info.size.width, info.size.height)
+                        if (maxSide > 1600) {
+                            val scale = 1600f / maxSide.toFloat()
+                            decoder.setTargetSize(
+                                (info.size.width * scale).toInt().coerceAtLeast(1),
+                                (info.size.height * scale).toInt().coerceAtLeast(1)
+                            )
+                        }
                     }
                 } else {
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                     context.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)
+                        BitmapFactory.decodeStream(stream, null, bounds)
+                    }
+                    var sample = 1
+                    while ((bounds.outWidth / sample) > 1600 || (bounds.outHeight / sample) > 1600) {
+                        sample *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+                    context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream, null, opts)
                     }
                 }
                 if (bitmap != null) {
                     onAnalyzeBitmap(bitmap)
+                } else {
+                    onScannerError("Could not decode the selected photo. Try another image.")
                 }
             } catch (e: Exception) {
                 Log.e("FoodScanner", "Failed to load selected gallery photo", e)
+                onScannerError("Unable to open gallery photo: ${e.localizedMessage ?: "Unsupported image"}")
             }
         }
     }
@@ -218,6 +240,7 @@ fun FoodScannerScreen(
                                 hasCameraPermission = hasCameraPermission,
                                 onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
                                 onCapturedBitmap = onAnalyzeBitmap,
+                                onCaptureError = onScannerError,
                                 onPickFromGallery = {
                                     photoPickerLauncher.launch(
                                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -306,6 +329,7 @@ private fun LiveCameraCaptureCard(
     hasCameraPermission: Boolean,
     onRequestPermission: () -> Unit,
     onCapturedBitmap: (Bitmap) -> Unit,
+    onCaptureError: (String) -> Unit,
     onPickFromGallery: () -> Unit
 ) {
     val context = LocalContext.current
@@ -339,6 +363,7 @@ private fun LiveCameraCaptureCard(
                     provider?.bindToLifecycle(lifecycleOwner, selector, preview, imageCapture)
                 } catch (e: Exception) {
                     Log.e("FoodScanner", "CameraX bind failed", e)
+                    onCaptureError("Camera unavailable on this device. Please use Gallery to scan a meal photo.")
                 }
             }, executor)
             onDispose {
@@ -397,6 +422,7 @@ private fun LiveCameraCaptureCard(
 
                                     override fun onError(exception: ImageCaptureException) {
                                         Log.e("FoodScanner", "Photo capture failed", exception)
+                                        onCaptureError("Camera capture failed: ${exception.message ?: "Try picking a photo from Gallery."}")
                                     }
                                 }
                             )
