@@ -18,6 +18,12 @@ import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -71,6 +77,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +86,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
+import com.example.core.EthioHaptics
 import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
 import com.example.model.FoodAnalysisResult
@@ -233,83 +241,93 @@ fun FoodScannerScreen(
                 }
             } else {
                 item {
-                    when (scannerState) {
-                        is FoodScannerUiState.Idle -> {
-                            LiveCameraCaptureCard(
-                                strings = strings,
-                                hasCameraPermission = hasCameraPermission,
-                                onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
-                                onCapturedBitmap = onAnalyzeBitmap,
-                                onCaptureError = onScannerError,
-                                onPickFromGallery = {
-                                    photoPickerLauncher.launch(
-                                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                    )
-                                }
-                            )
-                        }
-                        is FoodScannerUiState.Analyzing -> {
-                            Card(
-                                shape = RoundedCornerShape(22.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                    AnimatedContent(
+                        targetState = scannerState,
+                        contentKey = { it::class },
+                        transitionSpec = {
+                            (fadeIn(tween(240)) + scaleIn(initialScale = 0.97f, animationSpec = tween(240))) togetherWith
+                                fadeOut(tween(160))
+                        },
+                        label = "scanner_state_transition"
+                    ) { state ->
+                        when (state) {
+                            is FoodScannerUiState.Idle -> {
+                                LiveCameraCaptureCard(
+                                    strings = strings,
+                                    hasCameraPermission = hasCameraPermission,
+                                    onRequestPermission = { permissionLauncher.launch(Manifest.permission.CAMERA) },
+                                    onCapturedBitmap = onAnalyzeBitmap,
+                                    onCaptureError = onScannerError,
+                                    onPickFromGallery = {
+                                        photoPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
+                            }
+                            is FoodScannerUiState.Analyzing -> {
+                                Card(
+                                    shape = RoundedCornerShape(22.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
                                 ) {
-                                    Image(
-                                        bitmap = scannerState.previewBitmap.asImageBitmap(),
-                                        contentDescription = "Captured meal",
-                                        contentScale = ContentScale.Crop,
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .height(220.dp)
-                                            .clip(RoundedCornerShape(16.dp))
-                                    )
-                                    CircularProgressIndicator()
-                                    Text(strings.analyzingMeal, style = MaterialTheme.typography.titleMedium)
+                                            .padding(16.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                                    ) {
+                                        Image(
+                                            bitmap = state.previewBitmap.asImageBitmap(),
+                                            contentDescription = "Captured meal",
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(220.dp)
+                                                .clip(RoundedCornerShape(16.dp))
+                                        )
+                                        CircularProgressIndicator()
+                                        Text(strings.analyzingMeal, style = MaterialTheme.typography.titleMedium)
+                                    }
                                 }
                             }
-                        }
-                        is FoodScannerUiState.ResultReady -> {
-                            NutritionBreakdownResultCard(
-                                strings = strings,
-                                previewBitmap = scannerState.previewBitmap,
-                                result = scannerState.result,
-                                showFullNutrientsByGram = subscriptionInfo.canUseFullNutrientGramBreakdown,
-                                isLogging = isLoggingMeal,
-                                onRetake = onResetScanner,
-                                onUpgradeEconomyOrPremium = { onOpenUpgradeModal(PlanTier.ECONOMY) },
-                                onLogMeal = { mealType -> onLogMeal(scannerState.result, mealType) }
-                            )
-                        }
-                        is FoodScannerUiState.Error -> {
-                            Card(
-                                shape = RoundedCornerShape(20.dp),
-                                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
-                            ) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(16.dp),
-                                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                            is FoodScannerUiState.ResultReady -> {
+                                NutritionBreakdownResultCard(
+                                    strings = strings,
+                                    previewBitmap = state.previewBitmap,
+                                    result = state.result,
+                                    showFullNutrientsByGram = subscriptionInfo.canUseFullNutrientGramBreakdown,
+                                    isLogging = isLoggingMeal,
+                                    onRetake = onResetScanner,
+                                    onUpgradeEconomyOrPremium = { onOpenUpgradeModal(PlanTier.ECONOMY) },
+                                    onLogMeal = { mealType -> onLogMeal(state.result, mealType) }
+                                )
+                            }
+                            is FoodScannerUiState.Error -> {
+                                Card(
+                                    shape = RoundedCornerShape(20.dp),
+                                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer)
                                 ) {
-                                    Text(
-                                        text = scannerState.message,
-                                        color = MaterialTheme.colorScheme.onErrorContainer,
-                                        style = MaterialTheme.typography.bodyLarge
-                                    )
-                                    Button(
-                                        onClick = onResetScanner,
-                                        shape = RoundedCornerShape(12.dp),
-                                        modifier = Modifier.height(48.dp)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(16.dp),
+                                        verticalArrangement = Arrangement.spacedBy(12.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Refresh, contentDescription = null)
-                                        Spacer(Modifier.width(8.dp))
-                                        Text(strings.retakeBtn)
+                                        Text(
+                                            text = state.message,
+                                            color = MaterialTheme.colorScheme.onErrorContainer,
+                                            style = MaterialTheme.typography.bodyLarge
+                                        )
+                                        Button(
+                                            onClick = onResetScanner,
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Refresh, contentDescription = null)
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(strings.retakeBtn)
+                                        }
                                     }
                                 }
                             }
@@ -395,12 +413,14 @@ private fun LiveCameraCaptureCard(
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+                val cameraView = LocalView.current
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Button(
                         onClick = {
+                            EthioHaptics.tap(cameraView)
                             imageCapture.takePicture(
                                 ContextCompat.getMainExecutor(context),
                                 object : ImageCapture.OnImageCapturedCallback() {
@@ -438,7 +458,10 @@ private fun LiveCameraCaptureCard(
                         Text(strings.takePhotoBtn)
                     }
                     OutlinedButton(
-                        onClick = { useFrontCamera = !useFrontCamera },
+                        onClick = {
+                            EthioHaptics.tap(cameraView)
+                            useFrontCamera = !useFrontCamera
+                        },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(0.9f)
@@ -448,7 +471,10 @@ private fun LiveCameraCaptureCard(
                         Icon(Icons.Rounded.Cameraswitch, contentDescription = strings.flipCameraBtn)
                     }
                     OutlinedButton(
-                        onClick = onPickFromGallery,
+                        onClick = {
+                            EthioHaptics.tap(cameraView)
+                            onPickFromGallery()
+                        },
                         shape = RoundedCornerShape(14.dp),
                         modifier = Modifier
                             .weight(1f)
@@ -690,11 +716,15 @@ private fun NutritionBreakdownResultCard(
                 )
             }
 
+            val resultView = LocalView.current
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 mealTypes.forEach { type ->
                     FilterChip(
                         selected = selectedMealType == type,
-                        onClick = { selectedMealType = type },
+                        onClick = {
+                            EthioHaptics.tap(resultView)
+                            selectedMealType = type
+                        },
                         label = { Text(type) }
                     )
                 }
@@ -705,7 +735,10 @@ private fun NutritionBreakdownResultCard(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 OutlinedButton(
-                    onClick = onRetake,
+                    onClick = {
+                        EthioHaptics.tap(resultView)
+                        onRetake()
+                    },
                     enabled = !isLogging,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
@@ -715,7 +748,10 @@ private fun NutritionBreakdownResultCard(
                     Text(strings.retakeBtn)
                 }
                 Button(
-                    onClick = { onLogMeal(selectedMealType) },
+                    onClick = {
+                        EthioHaptics.success(resultView)
+                        onLogMeal(selectedMealType)
+                    },
                     enabled = !isLogging,
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier

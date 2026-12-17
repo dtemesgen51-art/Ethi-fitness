@@ -4,12 +4,20 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -52,10 +60,12 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.core.EthioFitnessRules
+import com.example.core.EthioHaptics
 import com.example.core.EthioStrings
 import com.example.core.LocalizedStrings
 import com.example.core.VideoCourseCatalog
@@ -75,11 +85,15 @@ fun VideoTrainingCoursesSection(
     onGenerateSportClip: (VideoWorkoutCourse) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val courses = remember(currentGoal, selectedMuscle) {
         VideoCourseCatalog.filterFor(currentGoal, selectedMuscle)
     }
 
-    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
+    ) {
         Text(
             text = strings.videoCourseTitle,
             style = MaterialTheme.typography.titleLarge,
@@ -95,6 +109,7 @@ fun VideoTrainingCoursesSection(
                 FilterChip(
                     selected = currentGoal.equals(goalOption, ignoreCase = true),
                     onClick = {
+                        EthioHaptics.tap(view)
                         val defaultMuscle = if (goalOption == "Muscle Gain") {
                             selectedMuscle ?: "Abs"
                         } else {
@@ -109,7 +124,11 @@ fun VideoTrainingCoursesSection(
         }
 
         // Expand Target Muscle Picker when Muscle Gain is selected
-        if (currentGoal.equals("Muscle Gain", ignoreCase = true)) {
+        AnimatedVisibility(
+            visible = currentGoal.equals("Muscle Gain", ignoreCase = true),
+            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
+            exit = shrinkVertically() + fadeOut(tween(160))
+        ) {
             Surface(
                 shape = RoundedCornerShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
@@ -133,7 +152,10 @@ fun VideoTrainingCoursesSection(
                         EthioFitnessRules.TARGET_MUSCLE_OPTIONS.forEach { muscle ->
                             FilterChip(
                                 selected = selectedMuscle.equals(muscle, ignoreCase = true),
-                                onClick = { onSelectGoalAndMuscle("Muscle Gain", muscle) },
+                                onClick = {
+                                    EthioHaptics.tap(view)
+                                    onSelectGoalAndMuscle("Muscle Gain", muscle)
+                                },
                                 label = { Text(muscle) },
                                 modifier = Modifier.testTag("muscle_chip_${muscle.lowercase().replace(" ", "_")}")
                             )
@@ -268,12 +290,16 @@ private fun VideoCourseCard(
                 }
             }
 
+            val cardView = LocalView.current
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(
-                    onClick = onGenerateSportClip,
+                    onClick = {
+                        EthioHaptics.tap(cardView)
+                        onGenerateSportClip()
+                    },
                     enabled = sportClipGuideState !is UiState.Loading,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier

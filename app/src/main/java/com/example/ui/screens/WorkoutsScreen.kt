@@ -1,5 +1,21 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,11 +43,13 @@ import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -47,12 +65,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.core.EthioHaptics
 import com.example.core.EthioStrings
 import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
@@ -86,6 +109,7 @@ fun WorkoutsScreen(
     onOpenUpgradeModal: () -> Unit,
     onNotifyMessage: (String) -> Unit
 ) {
+    val view = LocalView.current
     val recentMeals = (recentMealsState as? UiState.Success)?.data ?: emptyList()
     val recentWorkouts = (recentWorkoutsState as? UiState.Success)?.data ?: emptyList()
     Box(
@@ -134,11 +158,20 @@ fun WorkoutsScreen(
                                 tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Text(
-                                text = "${profile.workoutStreak} ${strings.dayWorkoutStreak}",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer
-                            )
+                            AnimatedContent(
+                                targetState = profile.workoutStreak,
+                                transitionSpec = {
+                                    (fadeIn(tween(220)) + scaleIn(initialScale = 0.85f)) togetherWith
+                                        (fadeOut(tween(150)) + scaleOut(targetScale = 0.9f))
+                                },
+                                label = "workout_streak_anim"
+                            ) { streakCount ->
+                                Text(
+                                    text = "$streakCount ${strings.dayWorkoutStreak}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
                         }
                     }
                 }
@@ -215,7 +248,10 @@ fun WorkoutsScreen(
                             ) {
                                 val currentWorkout = (workoutState as? UiState.Success)?.data
                                 Button(
-                                    onClick = onGenerateWorkout,
+                                    onClick = {
+                                        EthioHaptics.tap(view)
+                                        onGenerateWorkout()
+                                    },
                                     enabled = !isGenerating,
                                     shape = RoundedCornerShape(14.dp),
                                     modifier = Modifier
@@ -337,39 +373,136 @@ fun WorkoutsScreen(
                             }
                         } else {
                             item {
-                                Surface(
-                                    shape = RoundedCornerShape(18.dp),
-                                    color = if (workout.completed) {
+                                // Fire celebratory haptic only when transitioning from incomplete -> completed
+                                var previouslyCompleted by remember(workout.id) { mutableStateOf(workout.completed) }
+                                LaunchedEffect(workout.completed) {
+                                    if (workout.completed && !previouslyCompleted) {
+                                        EthioHaptics.success(view)
+                                    }
+                                    previouslyCompleted = workout.completed
+                                }
+
+                                val totalCount = workout.totalExercises.coerceAtLeast(1)
+                                val rawFraction = (workout.completedExerciseIds.size.toFloat() / totalCount.toFloat()).coerceIn(0f, 1f)
+                                val animatedProgress by animateFloatAsState(
+                                    targetValue = rawFraction,
+                                    animationSpec = spring(
+                                        dampingRatio = 0.78f,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    ),
+                                    label = "workout_progress"
+                                )
+                                val headerColor by animateColorAsState(
+                                    targetValue = if (workout.completed) {
                                         MaterialTheme.colorScheme.primaryContainer
                                     } else {
                                         MaterialTheme.colorScheme.surfaceVariant
-                                    }
+                                    },
+                                    animationSpec = tween(260),
+                                    label = "workout_header_color"
+                                )
+                                val badgeScale by animateFloatAsState(
+                                    targetValue = if (workout.completed) 1.08f else 0.9f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMedium
+                                    ),
+                                    label = "workout_done_badge_scale"
+                                )
+
+                                Surface(
+                                    shape = RoundedCornerShape(18.dp),
+                                    color = headerColor,
+                                    modifier = Modifier.animateContentSize(
+                                        animationSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                    )
                                 ) {
-                                    Row(
+                                    Column(
                                         modifier = Modifier
                                             .fillMaxWidth()
                                             .padding(16.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
+                                        verticalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = workout.routineTitle,
-                                                style = MaterialTheme.typography.titleLarge
-                                            )
-                                            Text(
-                                                text = "${workout.focusArea} • ${workout.completedExerciseIds.size}/${workout.totalExercises}",
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = workout.routineTitle,
+                                                    style = MaterialTheme.typography.titleLarge
+                                                )
+                                                Text(
+                                                    text = "${workout.focusArea} • ${workout.completedExerciseIds.size}/${workout.totalExercises}",
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            AnimatedVisibility(
+                                                visible = workout.completed,
+                                                enter = scaleIn(
+                                                    spring(
+                                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                                        stiffness = Spring.StiffnessMedium
+                                                    )
+                                                ) + fadeIn(tween(200)),
+                                                exit = scaleOut() + fadeOut(tween(150))
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.CheckCircle,
+                                                    contentDescription = "Workout Completed",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier
+                                                        .size(34.dp)
+                                                        .graphicsLayer {
+                                                            scaleX = badgeScale
+                                                            scaleY = badgeScale
+                                                        }
+                                                )
+                                            }
                                         }
-                                        if (workout.completed) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.CheckCircle,
-                                                contentDescription = "Workout Completed",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(32.dp)
-                                            )
+
+                                        LinearProgressIndicator(
+                                            progress = { animatedProgress },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(8.dp),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.55f),
+                                            strokeCap = StrokeCap.Round
+                                        )
+
+                                        AnimatedVisibility(
+                                            visible = workout.completed,
+                                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
+                                            exit = shrinkVertically() + fadeOut(tween(160))
+                                        ) {
+                                            Surface(
+                                                shape = RoundedCornerShape(12.dp),
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                            ) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Rounded.LocalFireDepartment,
+                                                        contentDescription = null,
+                                                        tint = MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(18.dp)
+                                                    )
+                                                    Text(
+                                                        text = "Workout Complete • ${profile.workoutStreak} ${strings.dayWorkoutStreak}",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = MaterialTheme.colorScheme.primary
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -382,7 +515,12 @@ fun WorkoutsScreen(
                                     strings = strings,
                                     exercise = exercise,
                                     isDone = isDone,
-                                    onToggleDone = { onToggleExercise(exercise.id, workout) }
+                                    onToggleDone = { onToggleExercise(exercise.id, workout) },
+                                    modifier = Modifier.animateItem(
+                                        fadeInSpec = tween(220),
+                                        fadeOutSpec = tween(180),
+                                        placementSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                    )
                                 )
                             }
                         }
@@ -410,31 +548,88 @@ private fun ExerciseCard(
     strings: LocalizedStrings,
     exercise: ExerciseItem,
     isDone: Boolean,
-    onToggleDone: () -> Unit
+    onToggleDone: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
+    val view = LocalView.current
     var timerRunning by remember(exercise.id) { mutableStateOf(false) }
     var remainingSeconds by remember(exercise.id) { mutableIntStateOf(exercise.restSeconds) }
+
+    val cardScale = remember(exercise.id) { Animatable(1f) }
+    var prevDone by remember(exercise.id) { mutableStateOf(isDone) }
+    LaunchedEffect(isDone) {
+        if (isDone && !prevDone) {
+            cardScale.snapTo(1f)
+            cardScale.animateTo(
+                1.025f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessHigh)
+            )
+            cardScale.animateTo(
+                1f,
+                animationSpec = spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMedium)
+            )
+        }
+        prevDone = isDone
+    }
 
     LaunchedEffect(timerRunning, remainingSeconds) {
         if (timerRunning && remainingSeconds > 0) {
             delay(1000L)
             remainingSeconds -= 1
         } else if (timerRunning && remainingSeconds == 0) {
+            EthioHaptics.success(view)
             timerRunning = false
             remainingSeconds = exercise.restSeconds
         }
     }
 
+    val containerColor by animateColorAsState(
+        targetValue = if (isDone) {
+            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.48f)
+        } else {
+            MaterialTheme.colorScheme.surface
+        },
+        animationSpec = tween(240),
+        label = "exercise_card_bg"
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isDone) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.6f)
+        } else {
+            MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+        },
+        animationSpec = tween(240),
+        label = "exercise_card_border"
+    )
+    val checkboxScale by animateFloatAsState(
+        targetValue = if (isDone) 1.12f else 1f,
+        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        label = "exercise_checkbox_scale"
+    )
+    val contentAlpha by animateFloatAsState(
+        targetValue = if (isDone) 0.72f else 1f,
+        animationSpec = tween(220),
+        label = "exercise_alpha"
+    )
+    val restFraction = if (timerRunning && exercise.restSeconds > 0) {
+        (remainingSeconds.toFloat() / exercise.restSeconds.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val animatedRestFraction by animateFloatAsState(
+        targetValue = restFraction,
+        animationSpec = tween(260),
+        label = "rest_timer_fraction"
+    )
+
     Card(
         shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isDone) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
-            } else {
-                MaterialTheme.colorScheme.surface
+        colors = CardDefaults.cardColors(containerColor = containerColor),
+        border = BorderStroke(1.dp, borderColor),
+        modifier = modifier
+            .graphicsLayer {
+                scaleX = cardScale.value
+                scaleY = cardScale.value
             }
-        ),
-        border = if (isDone) BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)) else null
+            .animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
     ) {
         Column(
             modifier = Modifier
@@ -447,13 +642,21 @@ private fun ExerciseCard(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .graphicsLayer { alpha = contentAlpha },
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
                     Text(
                         text = exercise.name,
                         style = MaterialTheme.typography.titleMedium,
                         textDecoration = if (isDone) TextDecoration.LineThrough else TextDecoration.None
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Surface(
                             color = MaterialTheme.colorScheme.surfaceVariant,
                             shape = RoundedCornerShape(50)
@@ -473,37 +676,77 @@ private fun ExerciseCard(
                 }
                 Checkbox(
                     checked = isDone,
-                    onCheckedChange = { onToggleDone() },
-                    modifier = Modifier.testTag("exercise_checkbox_${exercise.id}")
+                    onCheckedChange = { checked ->
+                        if (checked) {
+                            EthioHaptics.success(view)
+                        } else {
+                            EthioHaptics.tap(view)
+                        }
+                        onToggleDone()
+                    },
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = checkboxScale
+                            scaleY = checkboxScale
+                        }
+                        .testTag("exercise_checkbox_${exercise.id}")
                 )
             }
 
-            OutlinedButton(
-                onClick = {
-                    if (timerRunning) {
-                        timerRunning = false
-                        remainingSeconds = exercise.restSeconds
-                    } else {
-                        remainingSeconds = exercise.restSeconds
-                        timerRunning = true
-                    }
-                },
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.height(48.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Icon(
-                    imageVector = Icons.Rounded.Timer,
-                    contentDescription = strings.restTimerStart,
-                    modifier = Modifier.size(18.dp)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = if (timerRunning) {
-                        "${strings.restingSeconds}: ${remainingSeconds}s"
-                    } else {
-                        "${strings.restTimerStart} (${exercise.restSeconds}s)"
+                OutlinedButton(
+                    onClick = {
+                        EthioHaptics.tap(view)
+                        if (timerRunning) {
+                            timerRunning = false
+                            remainingSeconds = exercise.restSeconds
+                        } else {
+                            remainingSeconds = exercise.restSeconds
+                            timerRunning = true
+                        }
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Timer,
+                        contentDescription = strings.restTimerStart,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    AnimatedContent(
+                        targetState = if (timerRunning) {
+                            "${strings.restingSeconds}: ${remainingSeconds}s"
+                        } else {
+                            "${strings.restTimerStart} (${exercise.restSeconds}s)"
+                        },
+                        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(120)) },
+                        label = "rest_timer_label"
+                    ) { labelText ->
+                        Text(text = labelText)
                     }
-                )
+                }
+
+                AnimatedVisibility(
+                    visible = timerRunning,
+                    enter = fadeIn(tween(200)) + expandVertically(),
+                    exit = fadeOut(tween(160)) + shrinkVertically(),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    LinearProgressIndicator(
+                        progress = { animatedRestFraction },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(6.dp),
+                        color = MaterialTheme.colorScheme.secondary,
+                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        strokeCap = StrokeCap.Round
+                    )
+                }
             }
         }
     }

@@ -6,6 +6,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,6 +64,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -74,6 +80,7 @@ import androidx.navigation.compose.rememberNavController
 import com.example.auth.AuthScreen
 import com.example.auth.signOut
 import com.example.core.AppLanguage
+import com.example.core.EthioHaptics
 import com.example.core.EthioNotificationHelper
 import com.example.core.EthioStrings
 import com.example.core.LanguagePreferences
@@ -378,7 +385,12 @@ private fun EthioFitnessMainShell(
         NavTabItem(ROUTE_PROFILE, strings.navProfile, Icons.Rounded.Person, "nav_profile")
     )
 
+    val view = LocalView.current
+
     fun navigateTo(route: String) {
+        if (currentRoute != route) {
+            EthioHaptics.tap(view)
+        }
         navController.navigate(route) {
             popUpTo(ROUTE_DASHBOARD) { saveState = true }
             launchSingleTop = true
@@ -431,7 +443,10 @@ private fun EthioFitnessMainShell(
             },
             floatingActionButton = {
                 ExtendedFloatingActionButton(
-                    onClick = { viewModel.openTrainerChat() },
+                    onClick = {
+                        EthioHaptics.tap(view)
+                        viewModel.openTrainerChat()
+                    },
                     containerColor = if (subscriptionInfo.canUseTrainerChatbot) {
                         MaterialTheme.colorScheme.primary
                     } else {
@@ -522,7 +537,19 @@ private fun EthioFitnessMainShell(
                 Box(modifier = Modifier.weight(1f)) {
                     NavHost(
                         navController = navController,
-                        startDestination = ROUTE_DASHBOARD
+                        startDestination = ROUTE_DASHBOARD,
+                        enterTransition = {
+                            fadeIn(tween(220)) + slideInHorizontally(tween(240)) { it / 18 }
+                        },
+                        exitTransition = {
+                            fadeOut(tween(180)) + slideOutHorizontally(tween(200)) { -it / 18 }
+                        },
+                        popEnterTransition = {
+                            fadeIn(tween(220)) + slideInHorizontally(tween(240)) { -it / 18 }
+                        },
+                        popExitTransition = {
+                            fadeOut(tween(180)) + slideOutHorizontally(tween(200)) { it / 18 }
+                        }
                     ) {
                         composable(ROUTE_DASHBOARD) {
                             DashboardScreen(

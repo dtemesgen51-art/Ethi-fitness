@@ -1,6 +1,22 @@
 package com.example.ui.screens
 
 import android.content.Intent
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateIntAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
@@ -25,8 +41,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FitnessCenter
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.Lock
@@ -48,18 +67,26 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.core.EthioFitnessRules
+import com.example.core.EthioHaptics
 import com.example.core.EthioStrings
 import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
@@ -121,18 +148,52 @@ fun DashboardScreen(
     onNotifyMessage: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
     val todayKey = EthioFitnessRules.todayDateKey()
     val todayMeals = (mealsState as? UiState.Success)?.data ?: emptyList()
     val recentMeals = (recentMealsState as? UiState.Success)?.data ?: emptyList()
     val recentWorkouts = (recentWorkoutsState as? UiState.Success)?.data ?: emptyList()
 
     val consumedCalories = todayMeals.sumOf { it.calories }
-    val remainingCalories = (profile.dailyCalorieGoal - consumedCalories).coerceAtLeast(0)
+    val safeCalorieGoal = profile.dailyCalorieGoal.coerceAtLeast(1200)
+    val remainingCalories = (safeCalorieGoal - consumedCalories).coerceAtLeast(0)
     val proteinTotal = todayMeals.sumOf { it.proteinGrams }.roundToInt()
     val carbsTotal = todayMeals.sumOf { it.carbsGrams }.roundToInt()
     val fatsTotal = todayMeals.sumOf { it.fatsGrams }.roundToInt()
     val fiberTotal = todayMeals.sumOf { it.fiberGrams }.roundToInt()
     val glassesToday = if (profile.waterDateKey == todayKey) profile.waterGlassesToday.coerceAtLeast(0) else 0
+
+    // Derived daily macro targets tailored to goal
+    val (proteinPct, carbsPct, fatsPct) = when (profile.fitnessGoal) {
+        "Muscle Gain" -> Triple(0.30, 0.45, 0.25)
+        "Weight Loss" -> Triple(0.35, 0.35, 0.30)
+        "Endurance" -> Triple(0.22, 0.55, 0.23)
+        else -> Triple(0.25, 0.50, 0.25)
+    }
+    val proteinGoalG = ((safeCalorieGoal * proteinPct) / 4.0).roundToInt().coerceAtLeast(50)
+    val carbsGoalG = ((safeCalorieGoal * carbsPct) / 4.0).roundToInt().coerceAtLeast(100)
+    val fatsGoalG = ((safeCalorieGoal * fatsPct) / 9.0).roundToInt().coerceAtLeast(35)
+    val fiberGoalG = 28
+
+    val calorieGoalReached = consumedCalories >= (safeCalorieGoal * 0.90).roundToInt()
+    var showNutritionGoalsBreakdown by remember { mutableStateOf(false) }
+
+    // Fire celebratory haptic feedback when calorie goal is crossed live (skip initial settle)
+    var hasSettledMeals by remember { mutableStateOf(mealsState is UiState.Success) }
+    var prevCalorieReached by remember { mutableStateOf(calorieGoalReached) }
+    LaunchedEffect(mealsState, calorieGoalReached) {
+        if (mealsState is UiState.Success) {
+            if (!hasSettledMeals) {
+                hasSettledMeals = true
+                prevCalorieReached = calorieGoalReached
+            } else {
+                if (calorieGoalReached && !prevCalorieReached) {
+                    EthioHaptics.success(view)
+                }
+                prevCalorieReached = calorieGoalReached
+            }
+        }
+    }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -176,7 +237,8 @@ fun DashboardScreen(
             item {
                 Card(
                     shape = RoundedCornerShape(18.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
                 ) {
                     Column(
                         modifier = Modifier
@@ -195,7 +257,10 @@ fun DashboardScreen(
                                 fontWeight = FontWeight.Bold
                             )
                             OutlinedButton(
-                                onClick = onOpenMedicalModal,
+                                onClick = {
+                                    EthioHaptics.tap(view)
+                                    onOpenMedicalModal()
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .height(48.dp)
@@ -215,6 +280,7 @@ fun DashboardScreen(
                                 FilterChip(
                                     selected = profile.fitnessGoal.equals(goal, ignoreCase = true),
                                     onClick = {
+                                        EthioHaptics.tap(view)
                                         val muscle = if (goal == "Muscle Gain") {
                                             profile.targetMuscleGroup ?: "Abs"
                                         } else {
@@ -228,22 +294,31 @@ fun DashboardScreen(
                             }
                         }
 
-                        if (profile.fitnessGoal.equals("Muscle Gain", ignoreCase = true)) {
-                            Text(
-                                text = strings.targetMuscleLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                            FlowRow(
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                EthioFitnessRules.TARGET_MUSCLE_OPTIONS.forEach { muscle ->
-                                    FilterChip(
-                                        selected = profile.targetMuscleGroup.equals(muscle, ignoreCase = true),
-                                        onClick = { onSelectGoalAndMuscle("Muscle Gain", muscle) },
-                                        label = { Text(muscle) }
-                                    )
+                        AnimatedVisibility(
+                            visible = profile.fitnessGoal.equals("Muscle Gain", ignoreCase = true),
+                            enter = expandVertically(spring(stiffness = Spring.StiffnessMediumLow)) + fadeIn(tween(220)),
+                            exit = shrinkVertically() + fadeOut(tween(160))
+                        ) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = strings.targetMuscleLabel,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                                FlowRow(
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    EthioFitnessRules.TARGET_MUSCLE_OPTIONS.forEach { muscle ->
+                                        FilterChip(
+                                            selected = profile.targetMuscleGroup.equals(muscle, ignoreCase = true),
+                                            onClick = {
+                                                EthioHaptics.tap(view)
+                                                onSelectGoalAndMuscle("Muscle Gain", muscle)
+                                            },
+                                            label = { Text(muscle) }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -313,17 +388,28 @@ fun DashboardScreen(
                 }
             }
 
-            // Calorie Ring + Macros + Streak Card
+            // Calorie Ring + Macros + Interactive Nutrition Goal Checker + Streak Card
             item {
+                val nutritionGoalBorderColor by animateColorAsState(
+                    targetValue = if (calorieGoalReached) {
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.55f)
+                    } else {
+                        MaterialTheme.colorScheme.outline.copy(alpha = 0.15f)
+                    },
+                    animationSpec = tween(280),
+                    label = "nutrition_card_border"
+                )
                 Card(
                     shape = RoundedCornerShape(24.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    border = BorderStroke(1.dp, nutritionGoalBorderColor),
+                    modifier = Modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(16.dp)
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -332,7 +418,7 @@ fun DashboardScreen(
                         ) {
                             CalorieRingIndicator(
                                 consumed = consumedCalories,
-                                goal = profile.dailyCalorieGoal,
+                                goal = safeCalorieGoal,
                                 modifier = Modifier.size(124.dp)
                             )
                             Spacer(Modifier.width(16.dp))
@@ -340,7 +426,7 @@ fun DashboardScreen(
                                 modifier = Modifier.weight(1f),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                MetricLine(strings.dailyCalorieGoalLabel, "${profile.dailyCalorieGoal} kcal")
+                                MetricLine(strings.dailyCalorieGoalLabel, "$safeCalorieGoal kcal")
                                 MetricLine(strings.consumedLabel, "$consumedCalories kcal", MaterialTheme.colorScheme.primary)
                                 MetricLine(strings.remainingLabel, "$remainingCalories kcal")
                                 Surface(
@@ -377,15 +463,131 @@ fun DashboardScreen(
                             MacroChip(strings.fatsLabel, "${fatsTotal}g", Modifier.weight(1f))
                             MacroChip(strings.fiberLabel, "${fiberTotal}g", Modifier.weight(1f))
                         }
+
+                        // Interactive Nutrition Goal Check Button + Animated Status Badge
+                        OutlinedButton(
+                            onClick = {
+                                showNutritionGoalsBreakdown = !showNutritionGoalsBreakdown
+                                if (showNutritionGoalsBreakdown && calorieGoalReached) {
+                                    EthioHaptics.success(view)
+                                } else {
+                                    EthioHaptics.tap(view)
+                                }
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("check_nutrition_goals_button")
+                        ) {
+                            AnimatedVisibility(
+                                visible = calorieGoalReached,
+                                enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                                exit = scaleOut() + fadeOut()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = "Nutrition goal reached",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                }
+                            }
+                            Text(
+                                text = if (calorieGoalReached) {
+                                    "Daily Nutrition Goal Reached"
+                                } else {
+                                    "Check Daily Nutrition Goals"
+                                },
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Icon(
+                                imageVector = if (showNutritionGoalsBreakdown) {
+                                    Icons.Rounded.KeyboardArrowUp
+                                } else {
+                                    Icons.Rounded.KeyboardArrowDown
+                                },
+                                contentDescription = if (showNutritionGoalsBreakdown) "Collapse goals" else "Expand goals"
+                            )
+                        }
+
+                        AnimatedVisibility(
+                            visible = showNutritionGoalsBreakdown,
+                            enter = expandVertically(
+                                spring(dampingRatio = 0.82f, stiffness = Spring.StiffnessMediumLow)
+                            ) + fadeIn(tween(220)),
+                            exit = shrinkVertically(tween(180)) + fadeOut(tween(150))
+                        ) {
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                NutritionGoalProgressRow(
+                                    label = strings.dailyCalorieGoalLabel,
+                                    current = consumedCalories,
+                                    target = safeCalorieGoal,
+                                    unit = "kcal"
+                                )
+                                NutritionGoalProgressRow(
+                                    label = strings.proteinLabel,
+                                    current = proteinTotal,
+                                    target = proteinGoalG,
+                                    unit = "g"
+                                )
+                                NutritionGoalProgressRow(
+                                    label = strings.carbsLabel,
+                                    current = carbsTotal,
+                                    target = carbsGoalG,
+                                    unit = "g"
+                                )
+                                NutritionGoalProgressRow(
+                                    label = strings.fatsLabel,
+                                    current = fatsTotal,
+                                    target = fatsGoalG,
+                                    unit = "g"
+                                )
+                                NutritionGoalProgressRow(
+                                    label = strings.fiberLabel,
+                                    current = fiberTotal,
+                                    target = fiberGoalG,
+                                    unit = "g"
+                                )
+                            }
+                        }
                     }
                 }
             }
 
             // Daily Hydration Tracker (Available on all tiers)
             item {
+                val hydrationFraction by animateFloatAsState(
+                    targetValue = (glassesToday / 8f).coerceIn(0f, 1f),
+                    animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+                    label = "hydration_progress"
+                )
+                val hydrationGoalHit = glassesToday >= 8
+                val hydrationColor by animateColorAsState(
+                    targetValue = if (hydrationGoalHit) {
+                        MaterialTheme.colorScheme.secondary
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    animationSpec = tween(280),
+                    label = "hydration_color"
+                )
+                val waterIconScale by animateFloatAsState(
+                    targetValue = if (hydrationGoalHit) 1.15f else 1f,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy),
+                    label = "hydration_icon_scale"
+                )
+
                 Card(
                     shape = RoundedCornerShape(20.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                    modifier = Modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
                 ) {
                     Column(
                         modifier = Modifier
@@ -405,19 +607,37 @@ fun DashboardScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.WaterDrop,
                                     contentDescription = strings.hydrationTitle,
-                                    tint = MaterialTheme.colorScheme.primary
+                                    tint = hydrationColor,
+                                    modifier = Modifier.graphicsLayer {
+                                        scaleX = waterIconScale
+                                        scaleY = waterIconScale
+                                    }
                                 )
                                 Column {
                                     Text(strings.hydrationTitle, style = MaterialTheme.typography.titleMedium)
-                                    Text(
-                                        text = "$glassesToday / 8 ${strings.glassesUnit}",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
+                                    AnimatedContent(
+                                        targetState = "$glassesToday / 8 ${strings.glassesUnit}",
+                                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(120)) },
+                                        label = "hydration_text"
+                                    ) { glassText ->
+                                        Text(
+                                            text = glassText,
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = if (hydrationGoalHit) hydrationColor else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            fontWeight = if (hydrationGoalHit) FontWeight.Bold else FontWeight.Normal
+                                        )
+                                    }
                                 }
                             }
                             OutlinedButton(
-                                onClick = onAddWaterGlass,
+                                onClick = {
+                                    if (glassesToday + 1 >= 8) {
+                                        EthioHaptics.success(view)
+                                    } else {
+                                        EthioHaptics.tap(view)
+                                    }
+                                    onAddWaterGlass()
+                                },
                                 shape = RoundedCornerShape(12.dp),
                                 modifier = Modifier
                                     .height(48.dp)
@@ -427,11 +647,11 @@ fun DashboardScreen(
                             }
                         }
                         LinearProgressIndicator(
-                            progress = { (glassesToday / 8f).coerceIn(0f, 1f) },
+                            progress = { hydrationFraction },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(8.dp),
-                            color = MaterialTheme.colorScheme.primary,
+                            color = hydrationColor,
                             trackColor = MaterialTheme.colorScheme.surfaceVariant,
                             strokeCap = StrokeCap.Round
                         )
@@ -784,7 +1004,15 @@ fun DashboardScreen(
                             MealLogCard(
                                 meal = meal,
                                 showMicronutrients = subscriptionInfo.canUseFullNutrientGramBreakdown,
-                                onDelete = { onDeleteMeal(meal.id) }
+                                onDelete = {
+                                    EthioHaptics.tap(view)
+                                    onDeleteMeal(meal.id)
+                                },
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(220),
+                                    fadeOutSpec = tween(180),
+                                    placementSpec = spring(stiffness = Spring.StiffnessMediumLow)
+                                )
                             )
                         }
                     }
@@ -844,9 +1072,30 @@ private fun CalorieRingIndicator(
     modifier: Modifier = Modifier
 ) {
     val safeGoal = goal.coerceAtLeast(1)
-    val sweepFraction = (consumed.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
+    val rawFraction = (consumed.toFloat() / safeGoal.toFloat()).coerceIn(0f, 1f)
+    val sweepFraction by animateFloatAsState(
+        targetValue = rawFraction,
+        animationSpec = spring(
+            dampingRatio = 0.78f,
+            stiffness = Spring.StiffnessLow
+        ),
+        label = "calorie_ring_sweep"
+    )
+    val animatedConsumed by animateIntAsState(
+        targetValue = consumed,
+        animationSpec = tween(durationMillis = 420),
+        label = "calorie_ring_number"
+    )
     val trackColor = MaterialTheme.colorScheme.surfaceVariant
-    val progressColor = if (consumed > safeGoal) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+    val progressColor by animateColorAsState(
+        targetValue = if (consumed > safeGoal) {
+            MaterialTheme.colorScheme.secondary
+        } else {
+            MaterialTheme.colorScheme.primary
+        },
+        animationSpec = tween(280),
+        label = "calorie_ring_color"
+    )
 
     Box(modifier = modifier, contentAlignment = Alignment.Center) {
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -868,7 +1117,7 @@ private fun CalorieRingIndicator(
         }
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
             Text(
-                text = "$consumed",
+                text = "$animatedConsumed",
                 style = MaterialTheme.typography.titleLarge,
                 fontWeight = FontWeight.ExtraBold
             )
@@ -878,6 +1127,74 @@ private fun CalorieRingIndicator(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+}
+
+@Composable
+private fun NutritionGoalProgressRow(
+    label: String,
+    current: Int,
+    target: Int,
+    unit: String
+) {
+    val safeTarget = target.coerceAtLeast(1)
+    val fraction = (current.toFloat() / safeTarget.toFloat()).coerceIn(0f, 1f)
+    val animatedFraction by animateFloatAsState(
+        targetValue = fraction,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
+        label = "goal_progress_$label"
+    )
+    val reached = current >= (safeTarget * 0.90).roundToInt()
+    val barColor by animateColorAsState(
+        targetValue = if (reached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.secondary,
+        animationSpec = tween(240),
+        label = "goal_bar_color_$label"
+    )
+
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                AnimatedVisibility(
+                    visible = reached,
+                    enter = scaleIn(spring(dampingRatio = Spring.DampingRatioMediumBouncy)) + fadeIn(),
+                    exit = scaleOut() + fadeOut()
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.CheckCircle,
+                        contentDescription = "$label target reached",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(16.dp)
+                    )
+                }
+                Text(
+                    text = label,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = if (reached) FontWeight.Bold else FontWeight.Medium
+                )
+            }
+            Text(
+                text = "$current / $target $unit",
+                style = MaterialTheme.typography.labelMedium,
+                color = if (reached) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+        LinearProgressIndicator(
+            progress = { animatedFraction },
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(6.dp),
+            color = barColor,
+            trackColor = MaterialTheme.colorScheme.surfaceVariant,
+            strokeCap = StrokeCap.Round
+        )
     }
 }
 
@@ -978,11 +1295,13 @@ private fun QuickActionCard(
 private fun MealLogCard(
     meal: MealLog,
     showMicronutrients: Boolean,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     Card(
         shape = RoundedCornerShape(16.dp),
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        modifier = modifier.animateContentSize(animationSpec = spring(stiffness = Spring.StiffnessMediumLow))
     ) {
         Row(
             modifier = Modifier
