@@ -65,7 +65,7 @@ fun TrainerChatModal(
     isResponding: Boolean,
     errorMessage: String?,
     onSendMessage: (String) -> Unit,
-    onUpgradeToPremium: () -> Unit,
+    onUpgradeToPlan: (PlanTier) -> Unit,
     onDismiss: () -> Unit
 ) {
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -76,9 +76,13 @@ fun TrainerChatModal(
             "High-protein Ethiopian dinner",
             "How much protein today?",
             "Best gym warm-up",
-            "Healthy post-workout Injera meal"
+            "Medical-safe Injera meal prep"
         )
     }
+
+    val isEconomyQuotaExhausted = subscriptionInfo.canUseTrainerChatbot &&
+        !subscriptionInfo.canUseUnlimitedChatbot &&
+        subscriptionInfo.chatRemainingToday <= 0
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -124,7 +128,11 @@ fun TrainerChatModal(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = strings.trainerSubtitle,
+                            text = if (subscriptionInfo.canUseTrainerChatbot && !subscriptionInfo.canUseUnlimitedChatbot) {
+                                "${subscriptionInfo.chatRemainingToday}/${subscriptionInfo.dailyChatLimit} ${strings.chatMessagesLeft}"
+                            } else {
+                                strings.trainerSubtitle
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -136,7 +144,7 @@ fun TrainerChatModal(
             }
 
             if (!subscriptionInfo.canUseTrainerChatbot) {
-                // Locked View for Free & Economy Users
+                // Locked View for Free Users (Economy gets limited chatbot, Premium gets unlimited)
                 Surface(
                     shape = RoundedCornerShape(20.dp),
                     color = MaterialTheme.colorScheme.surfaceVariant,
@@ -169,18 +177,14 @@ fun TrainerChatModal(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (subscriptionInfo.planTier == PlanTier.ECONOMY) {
-                                strings.trainerLockedEconomyDesc
-                            } else {
-                                strings.trainerLockedFreeDesc
-                            },
+                            text = strings.trainerLockedFreeDesc,
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Button(
                             onClick = {
                                 onDismiss()
-                                onUpgradeToPremium()
+                                onUpgradeToPlan(PlanTier.ECONOMY)
                             },
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = MaterialTheme.colorScheme.secondary,
@@ -190,11 +194,11 @@ fun TrainerChatModal(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(50.dp)
-                                .testTag("trainer_upgrade_premium_button")
+                                .testTag("trainer_upgrade_button")
                         ) {
                             Icon(Icons.Rounded.WorkspacePremium, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
-                            Text(strings.choosePremium, fontWeight = FontWeight.Bold)
+                            Text(strings.upgradeNow, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -207,7 +211,7 @@ fun TrainerChatModal(
                 ) {
                     quickPrompts.forEach { prompt ->
                         AssistChip(
-                            onClick = { if (!isResponding) onSendMessage(prompt) },
+                            onClick = { if (!isResponding && !isEconomyQuotaExhausted) onSendMessage(prompt) },
                             label = { Text(prompt) }
                         )
                     }
@@ -217,7 +221,7 @@ fun TrainerChatModal(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(min = 180.dp, max = 340.dp),
+                        .heightIn(min = 180.dp, max = 330.dp),
                     contentPadding = PaddingValues(vertical = 4.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -264,39 +268,75 @@ fun TrainerChatModal(
                     }
                 }
 
-                // Input bar
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    OutlinedTextField(
-                        value = inputText,
-                        onValueChange = { inputText = it },
-                        placeholder = { Text(strings.trainerInputHint) },
-                        maxLines = 3,
-                        modifier = Modifier
-                            .weight(1f)
-                            .testTag("trainer_chat_input")
-                    )
-                    Button(
-                        onClick = {
-                            val q = inputText.trim()
-                            if (q.isNotEmpty()) {
-                                inputText = ""
-                                onSendMessage(q)
-                            }
-                        },
-                        enabled = !isResponding && inputText.isNotBlank(),
+                if (isEconomyQuotaExhausted) {
+                    Surface(
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier
-                            .height(54.dp)
-                            .testTag("trainer_send_button")
+                        color = MaterialTheme.colorScheme.secondaryContainer
                     ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = strings.trainerSend
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = strings.trainerLockedEconomyDesc,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                            Button(
+                                onClick = {
+                                    onDismiss()
+                                    onUpgradeToPlan(PlanTier.PREMIUM)
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = MaterialTheme.colorScheme.secondary,
+                                    contentColor = Color(0xFF1F1300)
+                                ),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                            ) {
+                                Text(strings.choosePremium, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                } else {
+                    // Input bar
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = inputText,
+                            onValueChange = { inputText = it },
+                            placeholder = { Text(strings.trainerInputHint) },
+                            maxLines = 3,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("trainer_chat_input")
                         )
+                        Button(
+                            onClick = {
+                                val q = inputText.trim()
+                                if (q.isNotEmpty()) {
+                                    inputText = ""
+                                    onSendMessage(q)
+                                }
+                            },
+                            enabled = !isResponding && inputText.isNotBlank(),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("trainer_send_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Send,
+                                contentDescription = strings.trainerSend
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(8.dp))

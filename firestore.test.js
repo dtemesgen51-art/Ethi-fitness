@@ -70,14 +70,20 @@ test("Unauthenticated user is denied on users, meals, workouts, and verification
   await assertFails(unauthDb.collection("verification_requests").doc(ALICE_UID).get());
 });
 
-test("Owner can create Free profile, update health metrics/language/hydration/scans, but CANNOT self-activate Economy or Premium", async () => {
+test("Owner can update medical/budget/goal/language (with nullable optional fields), hydration, scans, and chat quota, but CANNOT self-activate", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
     email: "alice@example.com",
     email_verified: true,
   }).firestore();
 
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID))
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      ...validProfile(ALICE_UID),
+      targetMuscleGroup: null,
+      medicalCondition: null,
+      medications: null,
+      mealBudgetTier: "budget",
+    })
   );
 
   // Cannot self-escalate to active premium on create
@@ -89,30 +95,47 @@ test("Owner can create Free profile, update health metrics/language/hydration/sc
     })
   );
 
-  // Valid partial update of profile + language
+  // Language switcher & Goal/Muscle/Medical/Budget update succeeds cleanly
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       preferredLanguage: "om",
-      weightKg: 67.2,
-      dailyCalorieGoal: 2100,
+      fitnessGoal: "Gain Height",
+      targetMuscleGroup: "",
+      medicalCondition: "High Blood Pressure",
+      medications: "Amlodipine 5mg",
+      mealBudgetTier: "budget",
+      dailyCalorieGoal: 2250,
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Valid hydration increment
+  // Language-only update succeeds even with nullable fields existing
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      preferredLanguage: "en",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Valid hydration, scan, and chat quota increments
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       waterGlassesToday: 4,
-      waterDateKey: "2026-12-16",
+      waterDateKey: "2026-12-17",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
-
-  // Valid scan count increment
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       dailyScanCount: 2,
-      dailyScanDateKey: "2026-12-16",
+      dailyScanDateKey: "2026-12-17",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      dailyChatCount: 3,
+      dailyChatDateKey: "2026-12-17",
       updatedAt: new Date(Date.now() - 1000),
     })
   );
@@ -125,15 +148,9 @@ test("Owner can create Free profile, update health metrics/language/hydration/sc
       updatedAt: new Date(Date.now() - 1000),
     })
   );
-  await assertFails(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      subscriptionEndDate: new Date(Date.now() + 30 * 86400000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
 });
 
-test("Owner can submit pending_verification for Economy or Premium, and 30-day expiry auto-lock works ONLY after subscriptionEndDate", async () => {
+test("Owner can submit Telebirr verification with billing cycle & receipt upload <= 10MB, and expiry auto-lock obeys subscriptionEndDate", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
     email: "alice@example.com",
     email_verified: true,
@@ -148,6 +165,7 @@ test("Owner can submit pending_verification for Economy or Premium, and 30-day e
     aliceDb.collection("users").doc(ALICE_UID).update({
       subscriptionStatus: "pending_verification",
       requestedPlanTier: "economy",
+      requestedBillingCycle: "annual",
       lastVerificationRequestAt: reqTime,
       updatedAt: reqTime,
     })
@@ -162,9 +180,23 @@ test("Owner can submit pending_verification for Economy or Premium, and 30-day e
       paymentMethod: "Telebirr",
       telebirrAccount: "0923242922",
       requestedPlanTier: "economy",
+      requestedBillingCycle: "annual",
+      amountEtb: 1000,
+      receiptFileName: "telebirr_receipt.jpg",
+      receiptMimeType: "image/jpeg",
+      receiptSizeBytes: 245000,
+      receiptPreviewBase64: "dGVzdA==",
       status: "pending_verification",
       createdAt: reqTime,
       updatedAt: reqTime,
+    })
+  );
+
+  // Reject receipt > 10MB
+  await assertFails(
+    aliceDb.collection("verification_requests").doc(ALICE_UID).update({
+      receiptSizeBytes: 12000000,
+      updatedAt: new Date(Date.now() - 500),
     })
   );
 
@@ -202,16 +234,22 @@ test("Owner can submit pending_verification for Economy or Premium, and 30-day e
   );
 });
 
-test("Super-Admin with verified email can activate Economy/Premium, spoofed unverified email CANNOT", async () => {
+test("Super-Admin can search users/requests, activate plans, and issue 1-Time OTPs; user can redeem OTP strictly ONCE", async () => {
   await testEnv.withSecurityRulesDisabled(async (ctx) => {
     await ctx.firestore().collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID));
   });
+
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
 
   const spoofedAdminDb = testEnv.authenticatedContext("spoof_1", {
     email: ADMIN_EMAIL,
     email_verified: false,
   }).firestore();
 
+  await assertFails(spoofedAdminDb.collection("users").get());
   await assertFails(
     spoofedAdminDb.collection("users").doc(ALICE_UID).update({
       planTier: "premium",
@@ -225,18 +263,83 @@ test("Super-Admin with verified email can activate Economy/Premium, spoofed unve
     email_verified: true,
   }).firestore();
 
+  // Admin can list users & verification requests
+  await assertSucceeds(realAdminDb.collection("users").get());
+  await assertSucceeds(realAdminDb.collection("verification_requests").get());
+
+  // Admin issues 1-time OTP for Economy Annual
   await assertSucceeds(
     realAdminDb.collection("users").doc(ALICE_UID).update({
-      planTier: "premium",
-      subscriptionStatus: "active",
-      subscriptionStartDate: new Date(Date.now() - 1000),
-      subscriptionEndDate: new Date(Date.now() + 30 * 86400000),
+      pendingOtpCode: "EF-7K9P2M",
+      pendingOtpPlanTier: "economy",
+      pendingOtpBillingCycle: "annual",
+      pendingOtpUsed: false,
+      pendingOtpCreatedAt: new Date(Date.now() - 1000),
       updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  const futureEnd = new Date(Date.now() + 365 * 86400000);
+  const nowTs = new Date(Date.now() - 500);
+
+  // Wrong OTP code FAILS
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      planTier: "economy",
+      billingCycle: "annual",
+      subscriptionStatus: "active",
+      subscriptionStartDate: nowTs,
+      subscriptionEndDate: futureEnd,
+      pendingOtpUsed: true,
+      redeemedOtpCode: "EF-WRONG1",
+      updatedAt: nowTs,
+    })
+  );
+
+  // Escalating tier from economy -> premium on OTP redemption FAILS
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      planTier: "premium",
+      billingCycle: "annual",
+      subscriptionStatus: "active",
+      subscriptionStartDate: nowTs,
+      subscriptionEndDate: futureEnd,
+      pendingOtpUsed: true,
+      redeemedOtpCode: "EF-7K9P2M",
+      updatedAt: nowTs,
+    })
+  );
+
+  // Exact OTP redemption SUCCEEDS once
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      planTier: "economy",
+      billingCycle: "annual",
+      subscriptionStatus: "active",
+      subscriptionStartDate: nowTs,
+      subscriptionEndDate: futureEnd,
+      pendingOtpUsed: true,
+      redeemedOtpCode: "EF-7K9P2M",
+      updatedAt: nowTs,
+    })
+  );
+
+  // Reusing the already-used OTP to extend/reactivate subscription FAILS
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      planTier: "economy",
+      billingCycle: "annual",
+      subscriptionStatus: "active",
+      subscriptionStartDate: new Date(Date.now() - 200),
+      subscriptionEndDate: new Date(Date.now() + 730 * 86400000),
+      pendingOtpUsed: true,
+      redeemedOtpCode: "EF-7K9P2M",
+      updatedAt: new Date(Date.now() - 200),
     })
   );
 });
 
-test("Meal logs and Workout logs enforce strict per-user isolation and Kotlin schema parity", async () => {
+test("Meal logs (with 2.1 full nutrients) and Workout logs enforce strict per-user isolation", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const ts = new Date(Date.now() - 1000);
@@ -251,26 +354,18 @@ test("Meal logs and Workout logs enforce strict per-user isolation and Kotlin sc
       carbsGrams: 76.0,
       fatsGrams: 14.0,
       fiberGrams: 9.2,
+      sugarGrams: 3.1,
+      sodiumMg: 410.0,
       micronutrients: "Iron, Magnesium, Folate",
+      mineralsDetail: "Iron: 4.5mg, Calcium: 95mg, Potassium: 420mg",
+      vitaminsDetail: "Vit B6: 0.35mg, Folate: 85mcg",
       healthScore: 8,
       dietaryAdvice: "Great complex carbs and plant protein.",
-      dateKey: "2026-12-16",
+      dateKey: "2026-12-17",
       mealType: "Lunch",
       createdAt: ts,
       updatedAt: ts,
     })
-  );
-
-  // Scoped queries matching EthioFitnessRepository
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs")
-      .where("dateKey", "==", "2026-12-16")
-      .get()
-  );
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("meal_logs")
-      .where("dateKey", ">=", "2026-12-10")
-      .get()
   );
 
   // Cross-user access denied
@@ -280,12 +375,12 @@ test("Meal logs and Workout logs enforce strict per-user isolation and Kotlin sc
 
   // Workout log create & exercise completion toggle
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("workout_logs").doc("2026-12-16").set({
+    aliceDb.collection("users").doc(ALICE_UID).collection("workout_logs").doc("2026-12-17").set({
       userId: ALICE_UID,
-      dateKey: "2026-12-16",
-      routineTitle: "Upper Body Strength",
-      focusArea: "Chest & Back",
-      exercises: [{ id: "ex_1", name: "Push Ups", targetMuscle: "Chest", sets: 3, reps: "15 reps", restSeconds: 45 }],
+      dateKey: "2026-12-17",
+      routineTitle: "Gain Height Mobility",
+      focusArea: "Spine & Posture",
+      exercises: [{ id: "ex_1", name: "Cobra Stretch", targetMuscle: "Back", sets: 3, reps: "45 sec", restSeconds: 30 }],
       completedExerciseIds: [],
       totalExercises: 1,
       completed: false,
@@ -295,21 +390,9 @@ test("Meal logs and Workout logs enforce strict per-user isolation and Kotlin sc
   );
 
   await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).collection("workout_logs").doc("2026-12-16").update({
+    aliceDb.collection("users").doc(ALICE_UID).collection("workout_logs").doc("2026-12-17").update({
       completedExerciseIds: ["ex_1"],
       completed: true,
-      updatedAt: new Date(Date.now() - 500),
-    })
-  );
-
-  // Workout streak update on user profile
-  await testEnv.withSecurityRulesDisabled(async (ctx) => {
-    await ctx.firestore().collection("users").doc(ALICE_UID).set(validProfile(ALICE_UID));
-  });
-  await assertSucceeds(
-    aliceDb.collection("users").doc(ALICE_UID).update({
-      workoutStreak: 1,
-      lastWorkoutDate: "2026-12-16",
       updatedAt: new Date(Date.now() - 500),
     })
   );

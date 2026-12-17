@@ -6,6 +6,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -26,6 +28,7 @@ import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.LocalFireDepartment
+import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Restaurant
 import androidx.compose.material.icons.rounded.Share
@@ -36,6 +39,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -59,12 +63,18 @@ import com.example.core.EthioFitnessRules
 import com.example.core.EthioStrings
 import com.example.core.LocalizedStrings
 import com.example.model.EffectiveSubscriptionInfo
+import com.example.model.EthioReminderAlarm
+import com.example.model.GeneratedDailyMealPlan
+import com.example.model.MealBudgetTier
 import com.example.model.MealLog
 import com.example.model.PlanTier
+import com.example.model.ReminderCategory
 import com.example.model.SubscriptionStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.model.WorkoutLog
+import com.example.ui.components.DailyMealPlanCard
+import com.example.ui.components.TimeMakerAlarmsSection
 import com.example.ui.components.WeeklyReportCard
 import kotlin.math.roundToInt
 
@@ -83,6 +93,7 @@ private val ethiopianCalorieGuide = listOf(
     EthioMealGuideItem("Lean Kitfo + Ayib", "160g + cottage cheese", 610, 36)
 )
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DashboardScreen(
     strings: LocalizedStrings,
@@ -92,12 +103,20 @@ fun DashboardScreen(
     recentMealsState: UiState<List<MealLog>>,
     recentWorkoutsState: UiState<List<WorkoutLog>>,
     smartMealIdeasState: UiState<String>?,
+    dailyMealPlanState: UiState<GeneratedDailyMealPlan>?,
+    alarms: List<EthioReminderAlarm>,
     onOpenScanner: () -> Unit,
     onOpenWorkouts: () -> Unit,
     onOpenTrainer: () -> Unit,
     onOpenUpgradeModal: (PlanTier) -> Unit,
+    onOpenMedicalModal: () -> Unit,
+    onSelectGoalAndMuscle: (String, String?) -> Unit,
     onAddWaterGlass: () -> Unit,
+    onGenerateMealPlan: (MealBudgetTier) -> Unit,
     onGenerateMealIdeas: () -> Unit,
+    onToggleAlarm: (Int) -> Unit,
+    onAddAlarm: (ReminderCategory, String, Int, Int) -> Unit,
+    onDeleteAlarm: (Int) -> Unit,
     onDeleteMeal: (String) -> Unit,
     onNotifyMessage: (String) -> Unit
 ) {
@@ -140,13 +159,95 @@ fun DashboardScreen(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
+                        val muscleNote = if (profile.fitnessGoal == "Muscle Gain" && !profile.targetMuscleGroup.isNullOrBlank()) {
+                            " (${profile.targetMuscleGroup})"
+                        } else ""
                         Text(
-                            text = "${EthioStrings.goalDisplay(profile.fitnessGoal, strings)} • ${profile.dailyCalorieGoal} kcal",
+                            text = "${EthioStrings.goalDisplay(profile.fitnessGoal, strings)}$muscleNote • ${profile.dailyCalorieGoal} kcal",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     TierStatusPill(subscriptionInfo = subscriptionInfo)
+                }
+            }
+
+            // Quick Goal & Muscle Focus + Medical Button Row
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = strings.goalLabel,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Bold
+                            )
+                            OutlinedButton(
+                                onClick = onOpenMedicalModal,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("dashboard_medical_button")
+                            ) {
+                                Icon(Icons.Rounded.LocalHospital, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(6.dp))
+                                Text(strings.medicalTitle, maxLines = 1)
+                            }
+                        }
+
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EthioFitnessRules.GOAL_OPTIONS.forEach { goal ->
+                                FilterChip(
+                                    selected = profile.fitnessGoal.equals(goal, ignoreCase = true),
+                                    onClick = {
+                                        val muscle = if (goal == "Muscle Gain") {
+                                            profile.targetMuscleGroup ?: "Abs"
+                                        } else {
+                                            null
+                                        }
+                                        onSelectGoalAndMuscle(goal, muscle)
+                                    },
+                                    label = { Text(EthioStrings.goalDisplay(goal, strings)) },
+                                    modifier = Modifier.testTag("dash_goal_${goal.lowercase().replace(" ", "_")}")
+                                )
+                            }
+                        }
+
+                        if (profile.fitnessGoal.equals("Muscle Gain", ignoreCase = true)) {
+                            Text(
+                                text = strings.targetMuscleLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                EthioFitnessRules.TARGET_MUSCLE_OPTIONS.forEach { muscle ->
+                                    FilterChip(
+                                        selected = profile.targetMuscleGroup.equals(muscle, ignoreCase = true),
+                                        onClick = { onSelectGoalAndMuscle("Muscle Gain", muscle) },
+                                        label = { Text(muscle) }
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -163,7 +264,7 @@ fun DashboardScreen(
                         subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION -> strings.pendingBannerDesc
                         subscriptionInfo.status == SubscriptionStatus.EXPIRED -> strings.expiredBannerDesc
                         subscriptionInfo.planTier == PlanTier.ECONOMY ->
-                            "Scans left today: ${subscriptionInfo.scansRemainingToday}/${subscriptionInfo.dailyScanLimit}. Upgrade to Premium for Gym Workouts & Trainer AI."
+                            "Scans: ${subscriptionInfo.scansRemainingToday}/${subscriptionInfo.dailyScanLimit} • Trainer AI: ${subscriptionInfo.chatRemainingToday}/${subscriptionInfo.dailyChatLimit} msgs left today. Upgrade to Premium for Meal Plans, Gym & Video Courses."
                         else -> strings.freeBannerDesc
                     }
                     Surface(
@@ -194,9 +295,7 @@ fun DashboardScreen(
                             Spacer(Modifier.width(10.dp))
                             Button(
                                 onClick = {
-                                    onOpenUpgradeModal(
-                                        if (subscriptionInfo.planTier == PlanTier.ECONOMY) PlanTier.PREMIUM else PlanTier.PREMIUM
-                                    )
+                                    onOpenUpgradeModal(PlanTier.PREMIUM)
                                 },
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = MaterialTheme.colorScheme.secondary,
@@ -340,7 +439,7 @@ fun DashboardScreen(
                 }
             }
 
-            // 3 Quick Actions (Scanner / Gym Workouts / Trainer AI)
+            // 3 Quick Actions (Scanner / Gym & Video Workouts / Trainer AI)
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(strings.quickActionsTitle, style = MaterialTheme.typography.titleLarge)
@@ -375,7 +474,11 @@ fun DashboardScreen(
                         QuickActionCard(
                             icon = Icons.Rounded.AutoAwesome,
                             title = strings.trainerCardTitle,
-                            subtitle = if (subscriptionInfo.canUseTrainerChatbot) "24/7 AI" else "Premium Only",
+                            subtitle = when {
+                                subscriptionInfo.canUseUnlimitedChatbot -> "Unlimited AI"
+                                subscriptionInfo.canUseTrainerChatbot -> "${subscriptionInfo.chatRemainingToday}/${subscriptionInfo.dailyChatLimit} msgs"
+                                else -> "Economy / Premium"
+                            },
                             unlocked = subscriptionInfo.canUseTrainerChatbot,
                             onClick = onOpenTrainer,
                             modifier = Modifier
@@ -384,6 +487,30 @@ fun DashboardScreen(
                         )
                     }
                 }
+            }
+
+            // Daily Meal Plan & Preparation by Gram (with Budget Tier & Medical adaptation)
+            item {
+                DailyMealPlanCard(
+                    strings = strings,
+                    profile = profile,
+                    subscriptionInfo = subscriptionInfo,
+                    mealPlanState = dailyMealPlanState,
+                    onGenerateMealPlan = onGenerateMealPlan,
+                    onOpenMedicalModal = onOpenMedicalModal,
+                    onOpenUpgradePremium = { onOpenUpgradeModal(PlanTier.PREMIUM) }
+                )
+            }
+
+            // Time Maker (Alarms for Water, Exercise, Meals & Medicine)
+            item {
+                TimeMakerAlarmsSection(
+                    strings = strings,
+                    alarms = alarms,
+                    onToggleAlarm = onToggleAlarm,
+                    onAddAlarm = onAddAlarm,
+                    onDeleteAlarm = onDeleteAlarm
+                )
             }
 
             // Ethiopian Meal Quick Guide
@@ -472,7 +599,7 @@ fun DashboardScreen(
 
                         if (!subscriptionInfo.canUsePremiumInsights) {
                             Text(
-                                text = "Unlock 7-day calorie analytics, AI meal prep suggestions, and daily progress sharing on the Premium Monthly Plan.",
+                                text = "Unlock 7-day calorie analytics, AI meal prep suggestions, and daily progress sharing on the Premium Plan.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -656,7 +783,7 @@ fun DashboardScreen(
                         items(todayMeals, key = { it.id }) { meal ->
                             MealLogCard(
                                 meal = meal,
-                                showMicronutrients = subscriptionInfo.canUsePremiumInsights,
+                                showMicronutrients = subscriptionInfo.canUseFullNutrientGramBreakdown,
                                 onDelete = { onDeleteMeal(meal.id) }
                             )
                         }
@@ -879,12 +1006,15 @@ private fun MealLogCard(
                     style = MaterialTheme.typography.labelLarge,
                     color = MaterialTheme.colorScheme.primary
                 )
-                if (showMicronutrients && meal.micronutrients.isNotBlank()) {
-                    Text(
-                        text = meal.micronutrients,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.secondary
-                    )
+                if (showMicronutrients) {
+                    val detailText = meal.mineralsDetail.ifBlank { meal.micronutrients }
+                    if (detailText.isNotBlank()) {
+                        Text(
+                            text = "Sugar: ${meal.sugarGrams.roundToInt()}g • Na: ${meal.sodiumMg.roundToInt()}mg • $detailText",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
                 }
             }
             IconButton(onClick = onDelete) {

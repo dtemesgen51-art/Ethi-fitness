@@ -34,6 +34,22 @@ service cloud.firestore {
       );
     }
 
+    function optStr(d, k, maxLen) {
+      return d.get(k, null) == null || (d[k] is string && d[k].size() <= maxLen);
+    }
+
+    function optInt(d, k, minV, maxV) {
+      return d.get(k, null) == null || (d[k] is int && d[k] >= minV && d[k] <= maxV);
+    }
+
+    function optTs(d, k) {
+      return d.get(k, null) == null || d[k] is timestamp;
+    }
+
+    function optInList(d, k, allowed) {
+      return d.get(k, null) == null || (d[k] is string && d[k] in allowed);
+    }
+
     function isValidUserProfile(data) {
       return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
              data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 80 &&
@@ -45,23 +61,102 @@ service cloud.firestore {
              data.heightCm is number && data.heightCm >= 100 && data.heightCm <= 250 &&
              data.fitnessGoal is string && data.fitnessGoal.size() >= 3 && data.fitnessGoal.size() <= 40 &&
              data.activityLevel is string && data.activityLevel.size() >= 3 && data.activityLevel.size() <= 40 &&
-             (!('preferredLanguage' in data) || (data.preferredLanguage is string && data.preferredLanguage in ['en', 'am', 'om'])) &&
+             optStr(data, 'targetMuscleGroup', 40) &&
+             optStr(data, 'medicalCondition', 200) &&
+             optStr(data, 'medications', 200) &&
+             optInList(data, 'mealBudgetTier', ['budget', 'standard', 'high_protein']) &&
+             optInList(data, 'preferredLanguage', ['en', 'am', 'om']) &&
              data.dailyCalorieGoal is int && data.dailyCalorieGoal >= 1200 && data.dailyCalorieGoal <= 5000 &&
              data.onboardingCompleted is bool &&
              data.planTier is string && data.planTier in ['free', 'economy', 'premium'] &&
+             optInList(data, 'billingCycle', ['monthly', 'annual']) &&
              data.subscriptionStatus is string && data.subscriptionStatus in ['free', 'pending_verification', 'active', 'expired'] &&
-             (!('requestedPlanTier' in data) || (data.requestedPlanTier is string && data.requestedPlanTier in ['economy', 'premium'])) &&
-             (!('subscriptionStartDate' in data) || data.subscriptionStartDate is timestamp) &&
-             (!('subscriptionEndDate' in data) || data.subscriptionEndDate is timestamp) &&
-             (!('lastVerificationRequestAt' in data) || (data.lastVerificationRequestAt is timestamp && data.lastVerificationRequestAt <= request.time)) &&
-             (!('dailyScanCount' in data) || (data.dailyScanCount is int && data.dailyScanCount >= 0 && data.dailyScanCount <= 500)) &&
-             (!('dailyScanDateKey' in data) || (data.dailyScanDateKey is string && data.dailyScanDateKey.size() == 10)) &&
-             (!('waterGlassesToday' in data) || (data.waterGlassesToday is int && data.waterGlassesToday >= 0 && data.waterGlassesToday <= 40)) &&
-             (!('waterDateKey' in data) || (data.waterDateKey is string && data.waterDateKey.size() == 10)) &&
+             optInList(data, 'requestedPlanTier', ['economy', 'premium']) &&
+             optInList(data, 'requestedBillingCycle', ['monthly', 'annual']) &&
+             optTs(data, 'subscriptionStartDate') &&
+             optTs(data, 'subscriptionEndDate') &&
+             (data.get('lastVerificationRequestAt', null) == null || (data.lastVerificationRequestAt is timestamp && data.lastVerificationRequestAt <= request.time)) &&
+             optInt(data, 'dailyScanCount', 0, 500) &&
+             optStr(data, 'dailyScanDateKey', 10) &&
+             optInt(data, 'dailyChatCount', 0, 500) &&
+             optStr(data, 'dailyChatDateKey', 10) &&
+             optInt(data, 'waterGlassesToday', 0, 40) &&
+             optStr(data, 'waterDateKey', 10) &&
              data.workoutStreak is int && data.workoutStreak >= 0 && data.workoutStreak <= 3650 &&
-             (!('lastWorkoutDate' in data) || (data.lastWorkoutDate is string && data.lastWorkoutDate.size() <= 20)) &&
+             optStr(data, 'lastWorkoutDate', 20) &&
+             optStr(data, 'pendingOtpCode', 24) &&
+             optInList(data, 'pendingOtpPlanTier', ['economy', 'premium']) &&
+             optInList(data, 'pendingOtpBillingCycle', ['monthly', 'annual']) &&
+             (data.get('pendingOtpUsed', null) == null || data.pendingOtpUsed is bool) &&
+             optTs(data, 'pendingOtpCreatedAt') &&
+             optStr(data, 'redeemedOtpCode', 24) &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isAllowedOwnerUserUpdate(changed) {
+      return
+        // Actions 1-4: Safe non-billing profile, goal, medical, budget, language, hydration, scan/chat quota & streak updates
+        (
+          changed.hasOnly([
+            'fullName', 'phoneNumber', 'age', 'gender', 'weightKg', 'heightCm',
+            'fitnessGoal', 'targetMuscleGroup', 'activityLevel',
+            'medicalCondition', 'medications', 'mealBudgetTier',
+            'preferredLanguage', 'dailyCalorieGoal', 'onboardingCompleted',
+            'waterGlassesToday', 'waterDateKey',
+            'dailyScanCount', 'dailyScanDateKey',
+            'dailyChatCount', 'dailyChatDateKey',
+            'workoutStreak', 'lastWorkoutDate', 'updatedAt'
+          ]) &&
+          isValidUserProfile(incoming())
+        ) ||
+        // Action 5: Submit Telebirr pending verification request
+        (
+          changed.hasOnly([
+            'subscriptionStatus', 'requestedPlanTier', 'requestedBillingCycle',
+            'lastVerificationRequestAt', 'updatedAt'
+          ]) &&
+          incoming().subscriptionStatus == 'pending_verification' &&
+          incoming().requestedPlanTier in ['economy', 'premium'] &&
+          optInList(incoming(), 'requestedBillingCycle', ['monthly', 'annual']) &&
+          incoming().lastVerificationRequestAt is timestamp &&
+          incoming().lastVerificationRequestAt <= request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+        ) ||
+        // Action 6: Expiration auto-lock ONLY when subscriptionEndDate has passed
+        (
+          existing().subscriptionStatus == 'active' &&
+          existing().get('subscriptionEndDate', null) is timestamp &&
+          request.time > existing().subscriptionEndDate &&
+          changed.hasOnly(['subscriptionStatus', 'planTier', 'updatedAt']) &&
+          incoming().subscriptionStatus == 'expired' &&
+          incoming().planTier == 'free' &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+        ) ||
+        // Action 7: One-time Admin OTP redemption
+        (
+          existing().get('pendingOtpCode', null) is string &&
+          existing().get('pendingOtpUsed', true) == false &&
+          existing().get('pendingOtpPlanTier', '') in ['economy', 'premium'] &&
+          changed.hasOnly([
+            'planTier', 'billingCycle', 'subscriptionStatus',
+            'subscriptionStartDate', 'subscriptionEndDate',
+            'pendingOtpUsed', 'redeemedOtpCode', 'updatedAt'
+          ]) &&
+          incoming().redeemedOtpCode == existing().pendingOtpCode &&
+          incoming().pendingOtpUsed == true &&
+          incoming().planTier == existing().pendingOtpPlanTier &&
+          (
+            existing().get('pendingOtpBillingCycle', null) == null ||
+            incoming().billingCycle == existing().pendingOtpBillingCycle
+          ) &&
+          optInList(incoming(), 'billingCycle', ['monthly', 'annual']) &&
+          incoming().subscriptionStatus == 'active' &&
+          incoming().subscriptionStartDate is timestamp &&
+          incoming().subscriptionEndDate is timestamp &&
+          incoming().subscriptionEndDate > request.time &&
+          incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+        );
     }
 
     function isValidMealLog(data) {
@@ -73,7 +168,11 @@ service cloud.firestore {
              data.carbsGrams is number && data.carbsGrams >= 0 && data.carbsGrams <= 500 &&
              data.fatsGrams is number && data.fatsGrams >= 0 && data.fatsGrams <= 500 &&
              data.fiberGrams is number && data.fiberGrams >= 0 && data.fiberGrams <= 200 &&
-             (!('micronutrients' in data) || (data.micronutrients is string && data.micronutrients.size() <= 300)) &&
+             (data.get('sugarGrams', null) == null || (data.sugarGrams is number && data.sugarGrams >= 0 && data.sugarGrams <= 500)) &&
+             (data.get('sodiumMg', null) == null || (data.sodiumMg is number && data.sodiumMg >= 0 && data.sodiumMg <= 15000)) &&
+             optStr(data, 'micronutrients', 500) &&
+             optStr(data, 'mineralsDetail', 600) &&
+             optStr(data, 'vitaminsDetail', 600) &&
              data.healthScore is int && data.healthScore >= 1 && data.healthScore <= 10 &&
              data.dietaryAdvice is string && data.dietaryAdvice.size() >= 1 && data.dietaryAdvice.size() <= 600 &&
              data.dateKey is string && data.dateKey.size() == 10 &&
@@ -104,6 +203,12 @@ service cloud.firestore {
              data.paymentMethod is string && data.paymentMethod == 'Telebirr' &&
              data.telebirrAccount is string && data.telebirrAccount == '0923242922' &&
              data.requestedPlanTier is string && data.requestedPlanTier in ['economy', 'premium'] &&
+             optInList(data, 'requestedBillingCycle', ['monthly', 'annual']) &&
+             optInt(data, 'amountEtb', 0, 50000) &&
+             optStr(data, 'receiptFileName', 160) &&
+             optStr(data, 'receiptMimeType', 80) &&
+             optInt(data, 'receiptSizeBytes', 0, 10485760) &&
+             optStr(data, 'receiptPreviewBase64', 350000) &&
              data.status is string && data.status in ['pending_verification', 'approved', 'rejected'] &&
              data.createdAt is timestamp &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -129,60 +234,20 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'fullName', 'phoneNumber', 'email', 'age', 'gender',
-                         'weightKg', 'heightCm', 'fitnessGoal', 'activityLevel',
+                         'weightKg', 'heightCm', 'fitnessGoal', 'targetMuscleGroup', 'activityLevel',
+                         'medicalCondition', 'medications', 'mealBudgetTier',
                          'preferredLanguage', 'dailyCalorieGoal', 'onboardingCompleted',
                          'planTier', 'subscriptionStatus', 'workoutStreak', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidUserProfile(incoming());
 
       allow update: if isValidId(userId) &&
-                       isValidUserProfile(incoming()) &&
                        incoming().userId == existing().userId &&
                        incoming().email == existing().email &&
                        incoming().createdAt == existing().createdAt && (
-                         isAdmin() || (
-                           isOwner(userId) && (
-                             // Action 1: Profile & language updates (cannot alter subscription fields)
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'fullName', 'phoneNumber', 'age', 'gender', 'weightKg', 'heightCm',
-                               'fitnessGoal', 'activityLevel', 'preferredLanguage', 'dailyCalorieGoal',
-                               'onboardingCompleted', 'updatedAt'
-                             ]) ||
-                             // Action 2: Daily hydration log
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'waterGlassesToday', 'waterDateKey', 'updatedAt'
-                             ]) ||
-                             // Action 3: Daily AI scan counter increment
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'dailyScanCount', 'dailyScanDateKey', 'updatedAt'
-                             ]) ||
-                             // Action 4: Workout streak update
-                             incoming().diff(existing()).affectedKeys().hasOnly([
-                               'workoutStreak', 'lastWorkoutDate', 'updatedAt'
-                             ]) ||
-                             // Action 5: Submit Telebirr pending verification request
-                             (
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'subscriptionStatus', 'requestedPlanTier', 'lastVerificationRequestAt', 'updatedAt'
-                               ]) &&
-                               incoming().subscriptionStatus == 'pending_verification' &&
-                               incoming().requestedPlanTier in ['economy', 'premium'] &&
-                               incoming().lastVerificationRequestAt is timestamp &&
-                               incoming().lastVerificationRequestAt <= request.time
-                             ) ||
-                             // Action 6: 30-day expiration auto-lock ONLY when subscriptionEndDate has passed
-                             (
-                               existing().subscriptionStatus == 'active' &&
-                               'subscriptionEndDate' in existing() &&
-                               existing().subscriptionEndDate is timestamp &&
-                               request.time > existing().subscriptionEndDate &&
-                               incoming().diff(existing()).affectedKeys().hasOnly([
-                                 'subscriptionStatus', 'planTier', 'updatedAt'
-                               ]) &&
-                               incoming().subscriptionStatus == 'expired' &&
-                               incoming().planTier == 'free'
-                             )
-                           )
+                         (isAdmin() && isValidUserProfile(incoming())) || (
+                           isOwner(userId) &&
+                           isAllowedOwnerUserUpdate(incoming().diff(existing()).affectedKeys())
                          )
                        );
 
@@ -202,7 +267,8 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'userId', 'foodName', 'portionSize', 'calories', 'proteinGrams',
-                           'carbsGrams', 'fatsGrams', 'fiberGrams', 'micronutrients', 'healthScore',
+                           'carbsGrams', 'fatsGrams', 'fiberGrams', 'sugarGrams', 'sodiumMg',
+                           'micronutrients', 'mineralsDetail', 'vitaminsDetail', 'healthScore',
                            'dietaryAdvice', 'dateKey', 'mealType', 'createdAt', 'updatedAt'
                          ]) &&
                          isValidMealLog(incoming());
@@ -256,7 +322,9 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'fullName', 'email', 'phoneNumber', 'paymentMethod',
-                         'telebirrAccount', 'requestedPlanTier', 'status', 'createdAt', 'updatedAt'
+                         'telebirrAccount', 'requestedPlanTier', 'requestedBillingCycle', 'amountEtb',
+                         'receiptFileName', 'receiptMimeType', 'receiptSizeBytes', 'receiptPreviewBase64',
+                         'status', 'createdAt', 'updatedAt'
                        ]) &&
                        isValidVerificationRequest(incoming());
       allow update: if isValidId(userId) &&
@@ -269,7 +337,9 @@ service cloud.firestore {
                            incoming().status == 'pending_verification' &&
                            incoming().requestedPlanTier in ['economy', 'premium'] &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'fullName', 'phoneNumber', 'requestedPlanTier', 'status', 'updatedAt'
+                             'fullName', 'phoneNumber', 'requestedPlanTier', 'requestedBillingCycle',
+                             'amountEtb', 'receiptFileName', 'receiptMimeType',
+                             'receiptSizeBytes', 'receiptPreviewBase64', 'status', 'updatedAt'
                            ])
                          )
                        );

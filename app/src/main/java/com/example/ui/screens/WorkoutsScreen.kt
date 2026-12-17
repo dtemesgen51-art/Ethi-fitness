@@ -62,8 +62,10 @@ import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
+import com.example.model.VideoWorkoutCourse
 import com.example.model.WorkoutLog
 import com.example.ui.WorkoutGenerationState
+import com.example.ui.components.VideoTrainingCoursesSection
 import com.example.ui.components.WeeklyReportCard
 import kotlinx.coroutines.delay
 
@@ -76,6 +78,9 @@ fun WorkoutsScreen(
     recentMealsState: UiState<List<MealLog>>,
     recentWorkoutsState: UiState<List<WorkoutLog>>,
     workoutGenState: WorkoutGenerationState,
+    sportClipGuideState: UiState<Pair<String, String>>?,
+    onSelectGoalAndMuscle: (String, String?) -> Unit,
+    onGenerateSportClip: (VideoWorkoutCourse) -> Unit,
     onGenerateWorkout: () -> Unit,
     onToggleExercise: (String, WorkoutLog) -> Unit,
     onOpenUpgradeModal: () -> Unit,
@@ -105,8 +110,11 @@ fun WorkoutsScreen(
                             text = strings.workoutsTitle,
                             style = MaterialTheme.typography.headlineLarge
                         )
+                        val muscleNote = if (profile.fitnessGoal == "Muscle Gain" && !profile.targetMuscleGroup.isNullOrBlank()) {
+                            " (${profile.targetMuscleGroup})"
+                        } else ""
                         Text(
-                            text = "${EthioStrings.goalDisplay(profile.fitnessGoal, strings)} • ${profile.weightKg.toInt()}kg / ${profile.heightCm.toInt()}cm",
+                            text = "${EthioStrings.goalDisplay(profile.fitnessGoal, strings)}$muscleNote • ${profile.weightKg.toInt()}kg / ${profile.heightCm.toInt()}cm",
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -238,6 +246,18 @@ fun WorkoutsScreen(
                             }
                         }
                     }
+                }
+
+                // 3D & Approved YouTube Video Training Courses + Goal/Muscle Picker + AI Sport Clip
+                item {
+                    VideoTrainingCoursesSection(
+                        strings = strings,
+                        currentGoal = profile.fitnessGoal,
+                        selectedMuscle = profile.targetMuscleGroup,
+                        sportClipGuideState = sportClipGuideState,
+                        onSelectGoalAndMuscle = onSelectGoalAndMuscle,
+                        onGenerateSportClip = onGenerateSportClip
+                    )
                 }
 
                 if (workoutGenState is WorkoutGenerationState.Error) {

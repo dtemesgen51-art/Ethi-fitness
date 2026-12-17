@@ -22,14 +22,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AdminPanelSettings
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.FitnessCenter
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
@@ -72,21 +73,25 @@ import androidx.navigation.compose.rememberNavController
 import com.example.auth.AuthScreen
 import com.example.auth.signOut
 import com.example.core.AppLanguage
+import com.example.core.EthioNotificationHelper
 import com.example.core.EthioStrings
 import com.example.core.LanguagePreferences
 import com.example.core.configureAppCheck
 import com.example.data.EthioFitnessRepository
 import com.example.data.GeminiFoodAndWorkoutService
 import com.example.model.EffectiveSubscriptionInfo
+import com.example.model.MealBudgetTier
 import com.example.model.PlanTier
 import com.example.model.SubscriptionStatus
 import com.example.model.UiState
 import com.example.model.UserProfile
 import com.example.ui.EthioFitnessViewModel
+import com.example.ui.components.AdminPortalModal
 import com.example.ui.components.AppTopBrandBar
+import com.example.ui.components.MedicalConditionModal
 import com.example.ui.components.TelebirrUpgradeModal
 import com.example.ui.components.TrainerChatModal
-import com.example.ui.components.openTelegramVerificationLink
+import com.example.ui.components.shareReceiptToTelegram
 import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.FoodScannerScreen
 import com.example.ui.screens.OnboardingScreen
@@ -106,8 +111,9 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        // Configure Firebase App Check before any Compose UI or ViewModel instantiation
+        // Configure Firebase App Check & Notification Channels
         configureAppCheck(this, intent)
+        EthioNotificationHelper.ensureChannels(this)
 
         enableEdgeToEdge()
         setContent {
@@ -262,7 +268,7 @@ private fun AuthenticatedAppRoot(
                     strings = strings,
                     isSaving = isSavingProfile,
                     onLanguageSelected = { viewModel.setLanguage(it) },
-                    onSubmitProfile = { fullName, phone, age, gender, weight, height, goal, activity, lang ->
+                    onSubmitProfile = { fullName, phone, age, gender, weight, height, goal, targetMuscle, activity, condition, meds, budget, lang ->
                         viewModel.saveProfile(
                             fullName = fullName,
                             phoneNumber = phone,
@@ -272,7 +278,11 @@ private fun AuthenticatedAppRoot(
                             heightCm = height,
                             fitnessGoal = goal,
                             activityLevel = activity,
-                            preferredLanguage = lang
+                            preferredLanguage = lang,
+                            targetMuscleGroup = targetMuscle,
+                            medicalCondition = condition,
+                            medications = meds,
+                            mealBudgetTier = budget
                         )
                     },
                     onSignOut = onSignOut
@@ -320,9 +330,14 @@ private fun EthioFitnessMainShell(
     val scannerState by viewModel.scannerState.collectAsStateWithLifecycle()
     val workoutGenState by viewModel.workoutGenState.collectAsStateWithLifecycle()
     val smartMealIdeasState by viewModel.smartMealIdeasState.collectAsStateWithLifecycle()
+    val dailyMealPlanState by viewModel.dailyMealPlanState.collectAsStateWithLifecycle()
+    val sportClipGuideState by viewModel.sportClipGuideState.collectAsStateWithLifecycle()
+    val alarms by viewModel.alarms.collectAsStateWithLifecycle()
+
     val isSavingProfile by viewModel.isSavingProfile.collectAsStateWithLifecycle()
     val isLoggingMeal by viewModel.isLoggingMeal.collectAsStateWithLifecycle()
     val isSubmittingPayment by viewModel.isSubmittingPayment.collectAsStateWithLifecycle()
+    val isRedeemingOtp by viewModel.isRedeemingOtp.collectAsStateWithLifecycle()
     val showUpgradeModal by viewModel.showUpgradeModal.collectAsStateWithLifecycle()
     val preselectedPlanTier by viewModel.preselectedPlanTier.collectAsStateWithLifecycle()
     val showTrainerChat by viewModel.showTrainerChat.collectAsStateWithLifecycle()
@@ -330,6 +345,15 @@ private fun EthioFitnessMainShell(
     val trainerStreamingText by viewModel.trainerStreamingText.collectAsStateWithLifecycle()
     val isTrainerResponding by viewModel.isTrainerResponding.collectAsStateWithLifecycle()
     val trainerError by viewModel.trainerError.collectAsStateWithLifecycle()
+
+    val adminUnlocked by viewModel.adminUnlocked.collectAsStateWithLifecycle()
+    val adminUsersState by viewModel.adminUsersState.collectAsStateWithLifecycle()
+    val adminRequestsState by viewModel.adminRequestsState.collectAsStateWithLifecycle()
+    val isAdminBusy by viewModel.isAdminBusy.collectAsStateWithLifecycle()
+    val lastGeneratedOtpResult by viewModel.lastGeneratedOtpResult.collectAsStateWithLifecycle()
+
+    var showMedicalModal by remember { mutableStateOf(false) }
+    var showAdminModal by remember { mutableStateOf(false) }
 
     LaunchedEffect(currentRoute) {
         viewModel.checkAndAutoExpireOnFeatureAccess()
@@ -433,6 +457,20 @@ private fun EthioFitnessMainShell(
                                 modifier = Modifier.testTag(item.testTag)
                             )
                         }
+                        // Subtle Little Admin Button on the bottom menu bar (protected by #dk44k passcode)
+                        NavigationBarItem(
+                            selected = showAdminModal,
+                            onClick = { showAdminModal = true },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = strings.adminTitle,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            label = { Text("Admin", maxLines = 1) },
+                            modifier = Modifier.testTag("nav_admin_button")
+                        )
                     }
                 }
             }
@@ -453,6 +491,19 @@ private fun EthioFitnessMainShell(
                                 modifier = Modifier.testTag(item.testTag)
                             )
                         }
+                        NavigationRailItem(
+                            selected = showAdminModal,
+                            onClick = { showAdminModal = true },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Rounded.AdminPanelSettings,
+                                    contentDescription = strings.adminTitle,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            },
+                            label = { Text("Admin") },
+                            modifier = Modifier.testTag("nav_admin_button")
+                        )
                     }
                 }
 
@@ -470,12 +521,20 @@ private fun EthioFitnessMainShell(
                                 recentMealsState = recentMealsState,
                                 recentWorkoutsState = recentWorkoutsState,
                                 smartMealIdeasState = smartMealIdeasState,
+                                dailyMealPlanState = dailyMealPlanState,
+                                alarms = alarms,
                                 onOpenScanner = { navigateTo(ROUTE_SCANNER) },
                                 onOpenWorkouts = { navigateTo(ROUTE_WORKOUTS) },
                                 onOpenTrainer = { viewModel.openTrainerChat() },
                                 onOpenUpgradeModal = { tier -> viewModel.openUpgradeModal(tier) },
+                                onOpenMedicalModal = { showMedicalModal = true },
+                                onSelectGoalAndMuscle = { goal, muscle -> viewModel.updateGoalAndMuscle(goal, muscle) },
                                 onAddWaterGlass = { viewModel.addWaterGlass() },
+                                onGenerateMealPlan = { budgetTier -> viewModel.generateDailyMealPlan(budgetTier) },
                                 onGenerateMealIdeas = { viewModel.generateSmartMealIdeas() },
+                                onToggleAlarm = { viewModel.toggleAlarm(it) },
+                                onAddAlarm = { cat, title, h, m -> viewModel.addAlarm(cat, title, h, m) },
+                                onDeleteAlarm = { viewModel.deleteAlarm(it) },
                                 onDeleteMeal = { mealId -> viewModel.deleteMeal(mealId) },
                                 onNotifyMessage = { msg -> viewModel.showActionMessage(msg) }
                             )
@@ -507,6 +566,9 @@ private fun EthioFitnessMainShell(
                                 recentMealsState = recentMealsState,
                                 recentWorkoutsState = recentWorkoutsState,
                                 workoutGenState = workoutGenState,
+                                sportClipGuideState = sportClipGuideState,
+                                onSelectGoalAndMuscle = { goal, muscle -> viewModel.updateGoalAndMuscle(goal, muscle) },
+                                onGenerateSportClip = { course -> viewModel.generateSportClipGuide(course) },
                                 onGenerateWorkout = { viewModel.generateDailyWorkout() },
                                 onToggleExercise = { exId, workout -> viewModel.toggleExercise(exId, workout) },
                                 onOpenUpgradeModal = { viewModel.openUpgradeModal(PlanTier.PREMIUM) },
@@ -520,9 +582,11 @@ private fun EthioFitnessMainShell(
                                 currentLanguage = currentLanguage,
                                 profile = profile,
                                 subscriptionInfo = subscriptionInfo,
+                                alarms = alarms,
                                 isSaving = isSavingProfile,
+                                isRedeemingOtp = isRedeemingOtp,
                                 onLanguageSelected = { viewModel.setLanguage(it) },
-                                onUpdateProfile = { fullName, phone, age, gender, weight, height, goal, activity, lang ->
+                                onUpdateProfile = { fullName, phone, age, gender, weight, height, goal, targetMuscle, activity, lang ->
                                     viewModel.saveProfile(
                                         fullName = fullName,
                                         phoneNumber = phone,
@@ -532,9 +596,15 @@ private fun EthioFitnessMainShell(
                                         heightCm = height,
                                         fitnessGoal = goal,
                                         activityLevel = activity,
-                                        preferredLanguage = lang
+                                        preferredLanguage = lang,
+                                        targetMuscleGroup = targetMuscle
                                     )
                                 },
+                                onOpenMedicalModal = { showMedicalModal = true },
+                                onRedeemOtp = { code -> viewModel.redeemOneTimeOtp(code) },
+                                onToggleAlarm = { viewModel.toggleAlarm(it) },
+                                onAddAlarm = { cat, title, h, m -> viewModel.addAlarm(cat, title, h, m) },
+                                onDeleteAlarm = { viewModel.deleteAlarm(it) },
                                 onOpenUpgradeModal = { tier -> viewModel.openUpgradeModal(tier) },
                                 onSignOut = onSignOut
                             )
@@ -548,13 +618,29 @@ private fun EthioFitnessMainShell(
     if (showUpgradeModal) {
         TelebirrUpgradeModal(
             strings = strings,
+            userEmail = profile.email,
+            userPhone = profile.phoneNumber,
             initialSelectedTier = preselectedPlanTier,
             isSubmitting = isSubmittingPayment,
             isPendingVerification = subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION,
             onDismiss = { viewModel.dismissUpgradeModal() },
-            onConfirmPaidAndVerify = { chosenTier ->
-                viewModel.submitTelebirrVerification(chosenTier) {
-                    openTelegramVerificationLink(context)
+            onConfirmPaidAndVerify = { chosenTier, chosenCycle, receipt ->
+                viewModel.submitTelebirrVerification(
+                    selectedTier = chosenTier,
+                    billingCycle = chosenCycle,
+                    receiptFileName = receipt?.fileName,
+                    receiptMimeType = receipt?.mimeType,
+                    receiptSizeBytes = receipt?.sizeBytes,
+                    receiptPreviewBase64 = receipt?.previewBase64
+                ) {
+                    shareReceiptToTelegram(
+                        context = context,
+                        receipt = receipt,
+                        tier = chosenTier,
+                        cycle = chosenCycle,
+                        userEmail = profile.email,
+                        userPhone = profile.phoneNumber
+                    )
                 }
             }
         )
@@ -569,8 +655,45 @@ private fun EthioFitnessMainShell(
             isResponding = isTrainerResponding,
             errorMessage = trainerError,
             onSendMessage = { viewModel.sendTrainerMessage(it) },
-            onUpgradeToPremium = { viewModel.openUpgradeModal(PlanTier.PREMIUM) },
+            onUpgradeToPlan = { tier -> viewModel.openUpgradeModal(tier) },
             onDismiss = { viewModel.dismissTrainerChat() }
+        )
+    }
+
+    if (showMedicalModal) {
+        MedicalConditionModal(
+            strings = strings,
+            currentCondition = profile.medicalCondition,
+            currentMedications = profile.medications,
+            currentBudgetTier = MealBudgetTier.fromRaw(profile.mealBudgetTier),
+            isSaving = isSavingProfile,
+            onSave = { cond, meds, budget ->
+                viewModel.updateMedicalAndBudgetProfile(cond, meds, budget) {
+                    showMedicalModal = false
+                }
+            },
+            onDismiss = { showMedicalModal = false }
+        )
+    }
+
+    if (showAdminModal) {
+        AdminPortalModal(
+            strings = strings,
+            adminUnlocked = adminUnlocked,
+            usersState = adminUsersState,
+            requestsState = adminRequestsState,
+            isBusy = isAdminBusy,
+            lastGeneratedOtp = lastGeneratedOtpResult,
+            onUnlock = { passcode -> viewModel.unlockAdmin(passcode) },
+            onLock = { viewModel.lockAdmin() },
+            onRefresh = { viewModel.refreshAdminData() },
+            onActivateNow = { uid, name, tier, cycle ->
+                viewModel.adminActivateSubscription(uid, name, tier, cycle)
+            },
+            onGenerateOtp = { uid, name, tier, cycle ->
+                viewModel.adminGenerateOtp(uid, name, tier, cycle)
+            },
+            onDismiss = { showAdminModal = false }
         )
     }
 }

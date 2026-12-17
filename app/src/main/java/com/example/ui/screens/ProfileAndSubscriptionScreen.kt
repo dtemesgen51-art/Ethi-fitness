@@ -23,7 +23,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.LocalHospital
 import androidx.compose.material.icons.rounded.Save
+import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.WorkspacePremium
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -53,10 +56,14 @@ import com.example.core.AppLanguage
 import com.example.core.EthioFitnessRules
 import com.example.core.EthioStrings
 import com.example.core.LocalizedStrings
+import com.example.core.SecurityEncryptionHelper
 import com.example.model.EffectiveSubscriptionInfo
+import com.example.model.EthioReminderAlarm
 import com.example.model.PlanTier
+import com.example.model.ReminderCategory
 import com.example.model.SubscriptionStatus
 import com.example.model.UserProfile
+import com.example.ui.components.TimeMakerAlarmsSection
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -65,7 +72,9 @@ fun ProfileAndSubscriptionScreen(
     currentLanguage: AppLanguage,
     profile: UserProfile,
     subscriptionInfo: EffectiveSubscriptionInfo,
+    alarms: List<EthioReminderAlarm>,
     isSaving: Boolean,
+    isRedeemingOtp: Boolean,
     onLanguageSelected: (AppLanguage) -> Unit,
     onUpdateProfile: (
         fullName: String,
@@ -75,9 +84,15 @@ fun ProfileAndSubscriptionScreen(
         weightKg: Double,
         heightCm: Double,
         fitnessGoal: String,
+        targetMuscleGroup: String?,
         activityLevel: String,
         preferredLanguage: AppLanguage
     ) -> Unit,
+    onOpenMedicalModal: () -> Unit,
+    onRedeemOtp: (String) -> Unit,
+    onToggleAlarm: (Int) -> Unit,
+    onAddAlarm: (ReminderCategory, String, Int, Int) -> Unit,
+    onDeleteAlarm: (Int) -> Unit,
     onOpenUpgradeModal: (PlanTier) -> Unit,
     onSignOut: () -> Unit
 ) {
@@ -88,12 +103,25 @@ fun ProfileAndSubscriptionScreen(
     var heightText by remember(profile.heightCm) { mutableStateOf(profile.heightCm.toString()) }
     var gender by remember(profile.gender) { mutableStateOf(profile.gender) }
     var fitnessGoal by remember(profile.fitnessGoal) { mutableStateOf(profile.fitnessGoal) }
+    var targetMuscleGroup by remember(profile.targetMuscleGroup) {
+        mutableStateOf(profile.targetMuscleGroup ?: "Abs")
+    }
     var activityLevel by remember(profile.activityLevel) { mutableStateOf(profile.activityLevel) }
+    var otpInput by remember(profile.pendingOtpCode) {
+        mutableStateOf(
+            if (profile.pendingOtpUsed == false && !profile.pendingOtpCode.isNullOrBlank()) {
+                profile.pendingOtpCode
+            } else {
+                ""
+            }
+        )
+    }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val genderOptions = listOf("Male", "Female")
-    val goalOptions = listOf("Weight Loss", "Muscle Gain", "Maintain Weight", "Endurance")
+    val goalOptions = EthioFitnessRules.GOAL_OPTIONS
     val activityOptions = listOf("Sedentary", "Lightly Active", "Moderately Active", "Very Active")
+    val keystoreActive = remember { SecurityEncryptionHelper.isKeystoreEncryptionActive() }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -156,9 +184,9 @@ fun ProfileAndSubscriptionScreen(
                         Text(
                             text = when {
                                 subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.PREMIUM ->
-                                    "30-Day Premium active: Unlimited AI Food Scanner, Micronutrients, Gym Workouts, Trainer AI Chatbot & 7-Day Insights."
+                                    "${subscriptionInfo.billingCycle.label} Premium active: Unlimited Scanner + Full 2.1 Minerals, Daily Meal Prep, 3D Video Courses & Unlimited Trainer AI."
                                 subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.ECONOMY ->
-                                    "30-Day Economy active: AI Food Camera Scanner (${subscriptionInfo.scansRemainingToday}/${subscriptionInfo.dailyScanLimit} left today), Macros, Hydration & Ethiopian Calorie Guide."
+                                    "${subscriptionInfo.billingCycle.label} Economy active: Food Scanner (${subscriptionInfo.scansRemainingToday}/${subscriptionInfo.dailyScanLimit}), Full 2.1 Minerals & Limited Trainer AI (${subscriptionInfo.chatRemainingToday}/${subscriptionInfo.dailyChatLimit})."
                                 subscriptionInfo.status == SubscriptionStatus.PENDING_VERIFICATION ->
                                     strings.pendingBannerDesc
                                 subscriptionInfo.status == SubscriptionStatus.EXPIRED ->
@@ -173,39 +201,154 @@ fun ProfileAndSubscriptionScreen(
                 }
             }
 
-            // 3-Tier Pricing Comparison Section (Free / Economy / Premium)
+            // One-Time Admin OTP Activation Card (Backup Activation Flow)
+            item {
+                val hasReadyOtp = profile.pendingOtpUsed == false && !profile.pendingOtpCode.isNullOrBlank()
+                Card(
+                    shape = RoundedCornerShape(20.dp),
+                    colors = CardDefaults.cardColors(
+                        containerColor = if (hasReadyOtp) {
+                            MaterialTheme.colorScheme.secondaryContainer
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        }
+                    ),
+                    border = BorderStroke(
+                        1.2.dp,
+                        if (hasReadyOtp) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Key,
+                                contentDescription = strings.otpBannerTitle,
+                                tint = MaterialTheme.colorScheme.secondary
+                            )
+                            Text(
+                                text = strings.otpBannerTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        if (hasReadyOtp) {
+                            Text(
+                                text = "Your 1-time OTP is ready: ${profile.pendingOtpCode} (${profile.pendingOtpPlanTier?.uppercase()} • ${profile.pendingOtpBillingCycle ?: "monthly"})",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSecondaryContainer
+                            )
+                        }
+                        OutlinedTextField(
+                            value = otpInput,
+                            onValueChange = { otpInput = it.uppercase() },
+                            label = { Text(strings.otpInputLabel) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("otp_activation_input")
+                        )
+                        Button(
+                            onClick = { onRedeemOtp(otpInput) },
+                            enabled = !isRedeemingOtp && otpInput.trim().length >= 4,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.secondary,
+                                contentColor = Color(0xFF1F1300)
+                            ),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("activate_with_otp_button")
+                        ) {
+                            if (isRedeemingOtp) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(strings.activateWithOtpBtn, fontWeight = FontWeight.Bold)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Security & Encrypted Data Vault Card
+            item {
+                Card(
+                    shape = RoundedCornerShape(18.dp),
+                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Security,
+                            contentDescription = strings.securityVaultTitle,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(28.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = strings.securityVaultTitle,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = if (keystoreActive) {
+                                    "${strings.securityVaultSubtitle} • Vault Active"
+                                } else {
+                                    strings.securityVaultSubtitle
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // 3-Tier Monthly & Annual Pricing Comparison Section
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(strings.comparePlansTitle, style = MaterialTheme.typography.titleLarge)
 
-                    // Free Tier Card
                     TierComparisonCard(
                         title = strings.freeTierTitle,
-                        subtitle = "Basic Start",
+                        subtitle = "0 ETB • Basic Start",
                         isActive = subscriptionInfo.planTier == PlanTier.FREE && !subscriptionInfo.isPaidActive,
                         accentColor = MaterialTheme.colorScheme.onSurfaceVariant,
                         features = listOf(
                             true to "Profile & Daily Calorie/Macro Target",
-                            true to "Daily Hydration Tracker",
-                            false to "AI Food Camera Scanner",
-                            false to "Gym Workouts & Trainer AI Chatbot"
+                            true to "Daily Hydration Tracker & Time Maker Alarms",
+                            false to "AI Food Camera Scanner & 2.1 Minerals",
+                            false to "Gym Workouts, Video Courses & Trainer AI"
                         ),
                         ctaText = null,
                         onSelect = {}
                     )
 
-                    // Economy Tier Card
                     TierComparisonCard(
                         title = strings.economyTierTitle,
-                        subtitle = strings.monthly30Days,
+                        subtitle = "100 ETB/mo • 1,000 ETB/yr (Save 200 ETB!)",
                         isActive = subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.ECONOMY,
                         accentColor = MaterialTheme.colorScheme.primary,
                         features = listOf(
                             true to "AI Food Camera Scanner (5 scans/day)",
-                            true to "Core Calorie & Macro Diary + Hydration",
-                            true to "Ethiopian Calorie Quick Guide",
-                            false to "No Gym Workouts",
-                            false to "No Gemini 'Trainer' Chatbot"
+                            true to "2.1 Full Minerals, Sugar, Sodium & Vitamins by Gram",
+                            true to "Limited Gemini 'Trainer' Chatbot (5 msgs/day)",
+                            true to "Core Calorie, Macro Diary & Ethiopian Guide",
+                            false to "No Daily Meal Prep, Gym Workouts or Video Courses"
                         ),
                         ctaText = if (subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.ECONOMY) {
                             strings.currentPlanBadge
@@ -215,17 +358,16 @@ fun ProfileAndSubscriptionScreen(
                         onSelect = { onOpenUpgradeModal(PlanTier.ECONOMY) }
                     )
 
-                    // Premium Tier Card
                     TierComparisonCard(
                         title = strings.premiumTierTitle,
-                        subtitle = strings.monthly30Days,
+                        subtitle = "300 ETB/mo • 3,200 ETB/yr (Save 400 ETB!)",
                         isActive = subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.PREMIUM,
                         accentColor = MaterialTheme.colorScheme.secondary,
                         features = listOf(
-                            true to "Unlimited AI Food Camera + Vitamins & Minerals",
-                            true to "Personalized Gym Workouts, Rest Timers & Streaks",
-                            true to "24/7 Gemini AI 'Trainer' Chatbot",
-                            true to "7-Day Analytics, Smart Meal Ideas & Progress Share"
+                            true to "Unlimited AI Food Camera + Full 2.1 Nutrients by Gram",
+                            true to "AI Daily Meal Plan & Gram Prep (Ethiopian Budget & Medical)",
+                            true to "3D Video Training Courses + Gain Height & Target Muscle",
+                            true to "Unlimited 24/7 Gemini 'Trainer' AI & 7-Day Analytics"
                         ),
                         ctaText = if (subscriptionInfo.isPaidActive && subscriptionInfo.planTier == PlanTier.PREMIUM) {
                             strings.currentPlanBadge
@@ -235,6 +377,51 @@ fun ProfileAndSubscriptionScreen(
                         onSelect = { onOpenUpgradeModal(PlanTier.PREMIUM) }
                     )
                 }
+            }
+
+            // Medical Condition & Medications Card
+            item {
+                Surface(
+                    onClick = onOpenMedicalModal,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.secondary.copy(alpha = 0.5f))
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalHospital,
+                            contentDescription = strings.medicalTitle,
+                            tint = MaterialTheme.colorScheme.secondary
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(strings.medicalTitle, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            val cond = profile.medicalCondition?.takeIf { it.isNotBlank() } ?: "None"
+                            val meds = profile.medications?.takeIf { it.isNotBlank() } ?: "None"
+                            Text(
+                                text = "Condition: $cond • Meds: $meds",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Time Maker Alarms Section
+            item {
+                TimeMakerAlarmsSection(
+                    strings = strings,
+                    alarms = alarms,
+                    onToggleAlarm = onToggleAlarm,
+                    onAddAlarm = onAddAlarm,
+                    onDeleteAlarm = onDeleteAlarm
+                )
             }
 
             // Editable Health & Language Profile
@@ -339,6 +526,22 @@ fun ProfileAndSubscriptionScreen(
                             }
                         }
 
+                        if (fitnessGoal == "Muscle Gain") {
+                            Text(strings.targetMuscleLabel, style = MaterialTheme.typography.labelLarge)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                EthioFitnessRules.TARGET_MUSCLE_OPTIONS.forEach { muscle ->
+                                    FilterChip(
+                                        selected = targetMuscleGroup == muscle,
+                                        onClick = { targetMuscleGroup = muscle },
+                                        label = { Text(muscle) }
+                                    )
+                                }
+                            }
+                        }
+
                         Text(strings.activityLabel, style = MaterialTheme.typography.labelLarge)
                         FlowRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -385,6 +588,7 @@ fun ProfileAndSubscriptionScreen(
                                         weight!!,
                                         height!!,
                                         fitnessGoal,
+                                        if (fitnessGoal == "Muscle Gain") targetMuscleGroup else null,
                                         activityLevel,
                                         currentLanguage
                                     )
@@ -463,9 +667,9 @@ private fun TierComparisonCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    Text(subtitle, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(subtitle, style = MaterialTheme.typography.labelMedium, color = accentColor, fontWeight = FontWeight.Bold)
                 }
                 if (isActive) {
                     Surface(

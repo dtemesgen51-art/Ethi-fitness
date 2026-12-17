@@ -2,7 +2,7 @@
   "entities": {
     "UserProfile": {
       "title": "UserProfile",
-      "description": "EthioFitness user health profile, language preference, daily hydration/scan counters, and 30-day Telebirr subscription state",
+      "description": "EthioFitness user health profile, medical & budget preferences, language preference, daily hydration/scan/chat counters, subscription state, and one-time OTP activation",
       "type": "object",
       "properties": {
         "userId": { "type": "string", "description": "Firebase Auth UID" },
@@ -14,22 +14,36 @@
         "weightKg": { "type": "number" },
         "heightCm": { "type": "number" },
         "fitnessGoal": { "type": "string" },
+        "targetMuscleGroup": { "type": "string" },
         "activityLevel": { "type": "string" },
+        "medicalCondition": { "type": "string" },
+        "medications": { "type": "string" },
+        "mealBudgetTier": { "type": "string", "enum": ["budget", "standard", "high_protein"] },
         "preferredLanguage": { "type": "string", "enum": ["en", "am", "om"] },
         "dailyCalorieGoal": { "type": "integer" },
         "onboardingCompleted": { "type": "boolean" },
         "planTier": { "type": "string", "enum": ["free", "economy", "premium"] },
+        "billingCycle": { "type": "string", "enum": ["monthly", "annual"] },
         "subscriptionStatus": { "type": "string", "enum": ["free", "pending_verification", "active", "expired"] },
         "requestedPlanTier": { "type": "string", "enum": ["economy", "premium"] },
+        "requestedBillingCycle": { "type": "string", "enum": ["monthly", "annual"] },
         "subscriptionStartDate": { "type": "string", "format": "date-time" },
         "subscriptionEndDate": { "type": "string", "format": "date-time" },
         "lastVerificationRequestAt": { "type": "string", "format": "date-time" },
         "dailyScanCount": { "type": "integer" },
         "dailyScanDateKey": { "type": "string" },
+        "dailyChatCount": { "type": "integer" },
+        "dailyChatDateKey": { "type": "string" },
         "waterGlassesToday": { "type": "integer" },
         "waterDateKey": { "type": "string" },
         "workoutStreak": { "type": "integer" },
         "lastWorkoutDate": { "type": "string" },
+        "pendingOtpCode": { "type": "string" },
+        "pendingOtpPlanTier": { "type": "string", "enum": ["economy", "premium"] },
+        "pendingOtpBillingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "pendingOtpUsed": { "type": "boolean" },
+        "pendingOtpCreatedAt": { "type": "string", "format": "date-time" },
+        "redeemedOtpCode": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
@@ -37,7 +51,7 @@
     },
     "MealLog": {
       "title": "MealLog",
-      "description": "AI-analyzed meal nutrition record logged by user",
+      "description": "AI-analyzed meal nutrition record with full gram macros and mineral/vitamin breakdown",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -48,7 +62,11 @@
         "carbsGrams": { "type": "number" },
         "fatsGrams": { "type": "number" },
         "fiberGrams": { "type": "number" },
+        "sugarGrams": { "type": "number" },
+        "sodiumMg": { "type": "number" },
         "micronutrients": { "type": "string" },
+        "mineralsDetail": { "type": "string" },
+        "vitaminsDetail": { "type": "string" },
         "healthScore": { "type": "integer" },
         "dietaryAdvice": { "type": "string" },
         "dateKey": { "type": "string" },
@@ -78,7 +96,7 @@
     },
     "VerificationRequest": {
       "title": "VerificationRequest",
-      "description": "Telebirr manual payment verification request queued for backend/admin review",
+      "description": "Telebirr payment verification request with plan cycle, amount in ETB, and uploaded receipt metadata",
       "type": "object",
       "properties": {
         "userId": { "type": "string" },
@@ -88,6 +106,12 @@
         "paymentMethod": { "type": "string" },
         "telebirrAccount": { "type": "string" },
         "requestedPlanTier": { "type": "string", "enum": ["economy", "premium"] },
+        "requestedBillingCycle": { "type": "string", "enum": ["monthly", "annual"] },
+        "amountEtb": { "type": "integer" },
+        "receiptFileName": { "type": "string" },
+        "receiptMimeType": { "type": "string" },
+        "receiptSizeBytes": { "type": "integer" },
+        "receiptPreviewBase64": { "type": "string" },
         "status": { "type": "string", "enum": ["pending_verification", "approved", "rejected"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
@@ -98,7 +122,7 @@
   "firestore": {
     "/users/{userId}": {
       "schema": { "$ref": "#/entities/UserProfile" },
-      "description": "User profile, subscription status, language, hydration, and daily scan counter"
+      "description": "User profile, subscription status, OTP redemption, medical/budget settings, and daily counters"
     },
     "/users/{userId}/meal_logs/{mealId}": {
       "schema": { "$ref": "#/entities/MealLog" },

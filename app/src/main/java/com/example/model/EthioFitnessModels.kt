@@ -20,6 +20,32 @@ enum class PlanTier(val wireValue: String, val label: String) {
     }
 }
 
+enum class BillingCycle(val wireValue: String, val days: Int, val label: String) {
+    MONTHLY("monthly", 30, "Monthly (30 Days)"),
+    ANNUAL("annual", 365, "Annual (365 Days)");
+
+    companion object {
+        fun fromRaw(raw: String?): BillingCycle = when (raw?.lowercase()?.trim()) {
+            "annual", "yearly" -> ANNUAL
+            else -> MONTHLY
+        }
+    }
+}
+
+enum class MealBudgetTier(val wireValue: String, val label: String) {
+    BUDGET("budget", "Ethiopian Budget"),
+    STANDARD("standard", "Standard"),
+    HIGH_PROTEIN("high_protein", "High-Protein");
+
+    companion object {
+        fun fromRaw(raw: String?): MealBudgetTier = when (raw?.lowercase()?.trim()) {
+            "budget" -> BUDGET
+            "high_protein" -> HIGH_PROTEIN
+            else -> STANDARD
+        }
+    }
+}
+
 enum class SubscriptionStatus(val wireValue: String, val label: String) {
     FREE("free", "Free"),
     PENDING_VERIFICATION("pending_verification", "Pending"),
@@ -38,19 +64,28 @@ enum class SubscriptionStatus(val wireValue: String, val label: String) {
 
 data class EffectiveSubscriptionInfo(
     val planTier: PlanTier,
+    val billingCycle: BillingCycle = BillingCycle.MONTHLY,
     val status: SubscriptionStatus,
     val isPaidActive: Boolean,
     val canUseFoodScanner: Boolean,
+    val canUseFullNutrientGramBreakdown: Boolean,
     val canUseUnlimitedScans: Boolean,
     val canUseGymWorkouts: Boolean,
     val canUseTrainerChatbot: Boolean,
+    val canUseUnlimitedChatbot: Boolean,
+    val canUseDailyMealPlanPrep: Boolean,
+    val canUseVideoCourses: Boolean,
     val canUsePremiumInsights: Boolean,
     val scansUsedToday: Int,
     val dailyScanLimit: Int,
     val scansRemainingToday: Int,
+    val chatUsedToday: Int = 0,
+    val dailyChatLimit: Int = 0,
+    val chatRemainingToday: Int = 0,
     val daysRemaining: Int,
     val isExpiredByDate: Boolean,
-    val requestedPlanTier: PlanTier? = null
+    val requestedPlanTier: PlanTier? = null,
+    val requestedBillingCycle: BillingCycle? = null
 )
 
 @Keep
@@ -66,22 +101,36 @@ data class UserProfile(
     val weightKg: Double = 70.0,
     val heightCm: Double = 175.0,
     val fitnessGoal: String = "Weight Loss",
+    val targetMuscleGroup: String? = null,
     val activityLevel: String = "Moderately Active",
+    val medicalCondition: String? = null,
+    val medications: String? = null,
+    val mealBudgetTier: String? = "budget",
     val preferredLanguage: String = "en",
     val dailyCalorieGoal: Int = 2200,
     val onboardingCompleted: Boolean = false,
     val planTier: String = "free",
+    val billingCycle: String? = "monthly",
     val subscriptionStatus: String = "free",
     val requestedPlanTier: String? = null,
+    val requestedBillingCycle: String? = null,
     val subscriptionStartDate: Timestamp? = null,
     val subscriptionEndDate: Timestamp? = null,
     val lastVerificationRequestAt: Timestamp? = null,
     val dailyScanCount: Int = 0,
     val dailyScanDateKey: String? = null,
+    val dailyChatCount: Int = 0,
+    val dailyChatDateKey: String? = null,
     val waterGlassesToday: Int = 0,
     val waterDateKey: String? = null,
     val workoutStreak: Int = 0,
     val lastWorkoutDate: String? = null,
+    val pendingOtpCode: String? = null,
+    val pendingOtpPlanTier: String? = null,
+    val pendingOtpBillingCycle: String? = null,
+    val pendingOtpUsed: Boolean? = null,
+    val pendingOtpCreatedAt: Timestamp? = null,
+    val redeemedOtpCode: String? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -98,7 +147,11 @@ data class MealLog(
     val carbsGrams: Double = 0.0,
     val fatsGrams: Double = 0.0,
     val fiberGrams: Double = 0.0,
+    val sugarGrams: Double = 0.0,
+    val sodiumMg: Double = 0.0,
     val micronutrients: String = "",
+    val mineralsDetail: String = "",
+    val vitaminsDetail: String = "",
     val healthScore: Int = 7,
     val dietaryAdvice: String = "",
     val dateKey: String = "",
@@ -115,9 +168,32 @@ data class FoodAnalysisResult(
     val carbsGrams: Double,
     val fatsGrams: Double,
     val fiberGrams: Double,
+    val sugarGrams: Double = 0.0,
+    val sodiumMg: Double = 0.0,
     val micronutrients: String,
+    val mineralsDetail: String = "",
+    val vitaminsDetail: String = "",
     val healthScore: Int,
     val dietaryAdvice: String
+)
+
+data class PlannedMealItem(
+    val mealType: String,
+    val dishName: String,
+    val calories: Int,
+    val proteinGrams: Int,
+    val carbsGrams: Int,
+    val fatsGrams: Int,
+    val ingredientsByGram: List<String>,
+    val preparationSteps: List<String>
+)
+
+data class GeneratedDailyMealPlan(
+    val planTitle: String,
+    val budgetLabel: String,
+    val medicalGuidanceNote: String,
+    val totalCalories: Int,
+    val meals: List<PlannedMealItem>
 )
 
 data class ExerciseItem(
@@ -142,6 +218,18 @@ data class GeneratedWorkoutRoutine(
     val routineTitle: String,
     val focusArea: String,
     val exercises: List<ExerciseItem>
+)
+
+data class VideoWorkoutCourse(
+    val id: String,
+    val title: String,
+    val goalCategory: String,
+    val targetMuscle: String,
+    val durationLabel: String,
+    val is3DGuided: Boolean,
+    val youtubeUrl: String,
+    val description: String,
+    val motionType: String
 )
 
 @Keep
@@ -184,6 +272,12 @@ data class VerificationRequest(
     val paymentMethod: String = "Telebirr",
     val telebirrAccount: String = "0923242922",
     val requestedPlanTier: String = "premium",
+    val requestedBillingCycle: String? = "monthly",
+    val amountEtb: Int? = 300,
+    val receiptFileName: String? = null,
+    val receiptMimeType: String? = null,
+    val receiptSizeBytes: Long? = null,
+    val receiptPreviewBase64: String? = null,
     val status: String = "pending_verification",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -193,6 +287,27 @@ data class TrainerChatMessage(
     val id: String,
     val isUser: Boolean,
     val text: String
+)
+
+enum class ReminderCategory(val wireValue: String, val defaultTitle: String) {
+    WATER("water", "Drink Water"),
+    EXERCISE("exercise", "Time to Exercise"),
+    MEAL_MEDS("meal_meds", "Meal / Medicine Reminder"),
+    CUSTOM("custom", "Health Reminder");
+
+    companion object {
+        fun fromRaw(raw: String?): ReminderCategory =
+            entries.firstOrNull { it.wireValue == raw } ?: CUSTOM
+    }
+}
+
+data class EthioReminderAlarm(
+    val id: Int,
+    val category: ReminderCategory,
+    val title: String,
+    val hour: Int,
+    val minute: Int,
+    val enabled: Boolean
 )
 
 sealed interface UiState<out T> {

@@ -4,9 +4,12 @@ import android.content.Context
 import com.example.R
 import com.example.core.EthioFitnessRules
 import com.example.core.OperationType
+import com.example.core.SecurityEncryptionHelper
 import com.example.core.handleFirestoreError
+import com.example.model.BillingCycle
 import com.example.model.ExerciseItem
 import com.example.model.FoodAnalysisResult
+import com.example.model.MealBudgetTier
 import com.example.model.MealLog
 import com.example.model.PlanTier
 import com.example.model.UserProfile
@@ -28,15 +31,20 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import java.util.Calendar
+import java.util.Date
 
 class EthioFitnessRepository(
     private val db: FirebaseFirestore,
-    private val auth: FirebaseAuth = Firebase.auth
+    private val auth: FirebaseAuth = Firebase.auth,
+    private val appContext: Context? = null
 ) {
     constructor(context: Context) : this(
-        FirebaseFirestore.getInstance(
+        db = FirebaseFirestore.getInstance(
             context.applicationContext.getString(R.string.firestore_database_id)
-        )
+        ),
+        auth = Firebase.auth,
+        appContext = context.applicationContext
     )
 
     private fun requireUserId(): String {
@@ -168,7 +176,11 @@ class EthioFitnessRepository(
         weightKg: Double,
         heightCm: Double,
         fitnessGoal: String,
+        targetMuscleGroup: String? = null,
         activityLevel: String,
+        medicalCondition: String? = null,
+        medications: String? = null,
+        mealBudgetTier: String = MealBudgetTier.BUDGET.wireValue,
         preferredLanguage: String
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
@@ -192,12 +204,26 @@ class EthioFitnessRepository(
                 fitnessGoal = fitnessGoal
             )
 
+            val cleanMuscle = targetMuscleGroup?.trim()?.take(40)?.takeIf { it.isNotEmpty() }
+            val cleanCondition = medicalCondition?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+            val cleanMeds = medications?.trim()?.take(200)?.takeIf { it.isNotEmpty() }
+            val cleanBudget = MealBudgetTier.fromRaw(mealBudgetTier).wireValue
+
+            appContext?.let {
+                SecurityEncryptionHelper.saveEncryptedMedicalCache(
+                    context = it,
+                    uid = uid,
+                    condition = cleanCondition.orEmpty(),
+                    medications = cleanMeds.orEmpty()
+                )
+            }
+
             val docRef = db.collection("users").document(uid)
             docPath = docRef.path
             val existingSnapshot = docRef.get().await()
 
             if (!existingSnapshot.exists()) {
-                val createPayload = mapOf(
+                val createPayload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "fullName" to fullName.trim(),
                     "phoneNumber" to normalizedPhone,
@@ -207,7 +233,11 @@ class EthioFitnessRepository(
                     "weightKg" to weightKg,
                     "heightCm" to heightCm,
                     "fitnessGoal" to fitnessGoal,
+                    "targetMuscleGroup" to cleanMuscle,
                     "activityLevel" to activityLevel,
+                    "medicalCondition" to cleanCondition,
+                    "medications" to cleanMeds,
+                    "mealBudgetTier" to cleanBudget,
                     "preferredLanguage" to preferredLanguage,
                     "dailyCalorieGoal" to dailyCalories,
                     "onboardingCompleted" to true,
@@ -216,10 +246,10 @@ class EthioFitnessRepository(
                     "workoutStreak" to 0,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
+                ).filterValues { it != null }.mapValues { it.value!! }
                 docRef.set(createPayload).await()
             } else {
-                val updatePayload = mapOf(
+                val updatePayload = mutableMapOf<String, Any?>(
                     "fullName" to fullName.trim(),
                     "phoneNumber" to normalizedPhone,
                     "age" to age,
@@ -227,12 +257,16 @@ class EthioFitnessRepository(
                     "weightKg" to weightKg,
                     "heightCm" to heightCm,
                     "fitnessGoal" to fitnessGoal,
+                    "targetMuscleGroup" to (cleanMuscle ?: ""),
                     "activityLevel" to activityLevel,
+                    "medicalCondition" to (cleanCondition ?: ""),
+                    "medications" to (cleanMeds ?: ""),
+                    "mealBudgetTier" to cleanBudget,
                     "preferredLanguage" to preferredLanguage,
                     "dailyCalorieGoal" to dailyCalories,
                     "onboardingCompleted" to true,
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
+                ).filterValues { it != null }.mapValues { it.value!! }
                 docRef.update(updatePayload).await()
             }
             Result.success(Unit)
@@ -265,12 +299,85 @@ class EthioFitnessRepository(
             throw e
         } catch (e: FirebaseFirestoreException) {
             if (e.code == FirebaseFirestoreException.Code.NOT_FOUND) {
-                // Onboarding hasn't created users/{uid} yet; local pref is preserved until onboarding submit.
                 Result.success(Unit)
             } else {
                 handleFirestoreError(e, OperationType.UPDATE, docPath)
                 Result.failure(e)
             }
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateGoalAndMuscle(
+        profile: UserProfile,
+        newGoal: String,
+        targetMuscleGroup: String?
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val newCalories = EthioFitnessRules.calculateDailyCalorieGoal(
+                age = profile.age,
+                gender = profile.gender,
+                weightKg = profile.weightKg,
+                heightCm = profile.heightCm,
+                activityLevel = profile.activityLevel,
+                fitnessGoal = newGoal
+            )
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "fitnessGoal" to newGoal.take(40),
+                    "targetMuscleGroup" to (targetMuscleGroup?.take(40) ?: ""),
+                    "dailyCalorieGoal" to newCalories,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateMedicalAndBudgetProfile(
+        medicalCondition: String,
+        medications: String,
+        mealBudgetTier: MealBudgetTier
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val cleanCondition = medicalCondition.trim().take(200)
+            val cleanMeds = medications.trim().take(200)
+
+            appContext?.let {
+                SecurityEncryptionHelper.saveEncryptedMedicalCache(
+                    context = it,
+                    uid = uid,
+                    condition = cleanCondition,
+                    medications = cleanMeds
+                )
+            }
+
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            docRef.update(
+                mapOf(
+                    "medicalCondition" to cleanCondition,
+                    "medications" to cleanMeds,
+                    "mealBudgetTier" to mealBudgetTier.wireValue,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
@@ -333,6 +440,34 @@ class EthioFitnessRepository(
         }
     }
 
+    suspend fun incrementDailyChatCount(
+        dateKey: String,
+        currentCount: Int,
+        currentDateKey: String?
+    ): Result<Unit> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val base = if (currentDateKey == dateKey) currentCount else 0
+            val next = (base + 1).coerceAtMost(500)
+            docRef.update(
+                mapOf(
+                    "dailyChatCount" to next,
+                    "dailyChatDateKey" to dateKey,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
     suspend fun autoExpireSubscriptionIfNeeded(): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
@@ -357,7 +492,12 @@ class EthioFitnessRepository(
 
     suspend fun submitTelebirrVerification(
         profile: UserProfile,
-        selectedTier: PlanTier
+        selectedTier: PlanTier,
+        billingCycle: BillingCycle,
+        receiptFileName: String? = null,
+        receiptMimeType: String? = null,
+        receiptSizeBytes: Long? = null,
+        receiptPreviewBase64: String? = null
     ): Result<Unit> {
         var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
         return try {
@@ -365,25 +505,30 @@ class EthioFitnessRepository(
             require(selectedTier == PlanTier.ECONOMY || selectedTier == PlanTier.PREMIUM) {
                 "Selected tier must be Economy or Premium."
             }
+            val amountEtb = EthioFitnessRules.priceEtbFor(selectedTier, billingCycle)
 
-            // 1. Update users/{uid} with pending_verification + requestedPlanTier + serverTimestamp
             val userRef = db.collection("users").document(uid)
             docPath = userRef.path
             userRef.update(
                 mapOf(
                     "subscriptionStatus" to "pending_verification",
                     "requestedPlanTier" to selectedTier.wireValue,
+                    "requestedBillingCycle" to billingCycle.wireValue,
                     "lastVerificationRequestAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
 
-            // 2. Also persist verification_requests/{uid} for the private Admin portal queue
             val reqRef = db.collection("verification_requests").document(uid)
             docPath = reqRef.path
             val existing = reqRef.get().await()
+            val safeFileName = receiptFileName?.take(160)
+            val safeMime = receiptMimeType?.take(80)
+            val safeSize = receiptSizeBytes?.coerceIn(0L, EthioFitnessRules.MAX_RECEIPT_SIZE_BYTES)?.toInt()
+            val safePreview = receiptPreviewBase64?.take(340000)
+
             if (!existing.exists()) {
-                val payload = mapOf(
+                val payload = mutableMapOf<String, Any?>(
                     "userId" to uid,
                     "fullName" to profile.fullName.ifBlank { "EthioFitness User" },
                     "email" to profile.email,
@@ -391,18 +536,162 @@ class EthioFitnessRepository(
                     "paymentMethod" to "Telebirr",
                     "telebirrAccount" to EthioFitnessRules.TELEBIRR_PHONE_NUMBER,
                     "requestedPlanTier" to selectedTier.wireValue,
+                    "requestedBillingCycle" to billingCycle.wireValue,
+                    "amountEtb" to amountEtb,
+                    "receiptFileName" to safeFileName,
+                    "receiptMimeType" to safeMime,
+                    "receiptSizeBytes" to safeSize,
+                    "receiptPreviewBase64" to safePreview,
                     "status" to "pending_verification",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
+                ).filterValues { it != null }.mapValues { it.value!! }
                 reqRef.set(payload).await()
             } else {
-                reqRef.update(
+                val payload = mutableMapOf<String, Any?>(
+                    "fullName" to profile.fullName.ifBlank { "EthioFitness User" },
+                    "phoneNumber" to profile.phoneNumber,
+                    "requestedPlanTier" to selectedTier.wireValue,
+                    "requestedBillingCycle" to billingCycle.wireValue,
+                    "amountEtb" to amountEtb,
+                    "receiptFileName" to safeFileName,
+                    "receiptMimeType" to safeMime,
+                    "receiptSizeBytes" to safeSize,
+                    "receiptPreviewBase64" to safePreview,
+                    "status" to "pending_verification",
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }.mapValues { it.value!! }
+                reqRef.update(payload).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun redeemOneTimeOtp(enteredOtp: String): Result<Pair<PlanTier, BillingCycle>> {
+        var docPath = "users/${auth.currentUser?.uid ?: "unauthenticated"}"
+        return try {
+            val uid = requireUserId()
+            val cleanCode = enteredOtp.trim().uppercase()
+            require(cleanCode.length >= 4) { "Enter your full one-time OTP code." }
+
+            val docRef = db.collection("users").document(uid)
+            docPath = docRef.path
+            val snap = docRef.get().await()
+            val profile = snap.toObject(UserProfile::class.java)
+                ?: throw IllegalStateException("Profile not found.")
+
+            val expectedCode = profile.pendingOtpCode?.trim()?.uppercase()
+            require(!expectedCode.isNullOrBlank() && profile.pendingOtpUsed == false) {
+                "No active unused OTP is available on your account."
+            }
+            require(cleanCode == expectedCode) {
+                "Invalid OTP code. Check the code provided by Admin."
+            }
+
+            val targetTier = PlanTier.fromRaw(profile.pendingOtpPlanTier)
+            require(targetTier == PlanTier.ECONOMY || targetTier == PlanTier.PREMIUM) {
+                "OTP plan tier is invalid."
+            }
+            val cycle = BillingCycle.fromRaw(profile.pendingOtpBillingCycle)
+            val endCal = Calendar.getInstance().apply {
+                time = Date()
+                add(Calendar.DAY_OF_YEAR, cycle.days)
+            }
+
+            docRef.update(
+                mapOf(
+                    "planTier" to targetTier.wireValue,
+                    "billingCycle" to cycle.wireValue,
+                    "subscriptionStatus" to "active",
+                    "subscriptionStartDate" to FieldValue.serverTimestamp(),
+                    "subscriptionEndDate" to Timestamp(endCal.time),
+                    "pendingOtpUsed" to true,
+                    "redeemedOtpCode" to expectedCode,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            Result.success(targetTier to cycle)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    // --- Admin Operations (Protected server-side by isAdmin() in firestore.rules) ---
+
+    suspend fun adminFetchAllUsers(): Result<List<UserProfile>> {
+        val docPath = "users"
+        return try {
+            requireUserId()
+            val snap = db.collection("users").get().await()
+            val users = snap.toObjects(UserProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            Result.success(users)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminFetchVerificationRequests(): Result<List<VerificationRequest>> {
+        val docPath = "verification_requests"
+        return try {
+            requireUserId()
+            val snap = db.collection("verification_requests").get().await()
+            val reqs = snap.toObjects(VerificationRequest::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                .sortedByDescending { it.updatedAt?.seconds ?: 0L }
+            Result.success(reqs)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.LIST, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminActivateUserSubscription(
+        targetUserId: String,
+        planTier: PlanTier,
+        billingCycle: BillingCycle
+    ): Result<Unit> {
+        var docPath = "users/$targetUserId"
+        return try {
+            requireUserId()
+            require(planTier == PlanTier.ECONOMY || planTier == PlanTier.PREMIUM)
+            val endCal = Calendar.getInstance().apply {
+                time = Date()
+                add(Calendar.DAY_OF_YEAR, billingCycle.days)
+            }
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "planTier" to planTier.wireValue,
+                    "billingCycle" to billingCycle.wireValue,
+                    "subscriptionStatus" to "active",
+                    "subscriptionStartDate" to FieldValue.serverTimestamp(),
+                    "subscriptionEndDate" to Timestamp(endCal.time),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+
+            val verifRef = db.collection("verification_requests").document(targetUserId)
+            docPath = verifRef.path
+            val verifSnap = verifRef.get().await()
+            if (verifSnap.exists()) {
+                verifRef.update(
                     mapOf(
-                        "fullName" to profile.fullName.ifBlank { "EthioFitness User" },
-                        "phoneNumber" to profile.phoneNumber,
-                        "requestedPlanTier" to selectedTier.wireValue,
-                        "status" to "pending_verification",
+                        "status" to "approved",
+                        "requestedPlanTier" to planTier.wireValue,
+                        "requestedBillingCycle" to billingCycle.wireValue,
                         "updatedAt" to FieldValue.serverTimestamp()
                     )
                 ).await()
@@ -411,7 +700,36 @@ class EthioFitnessRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.WRITE, docPath)
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun adminGenerateOtpForUser(
+        targetUserId: String,
+        planTier: PlanTier,
+        billingCycle: BillingCycle
+    ): Result<String> {
+        val docPath = "users/$targetUserId"
+        return try {
+            requireUserId()
+            require(planTier == PlanTier.ECONOMY || planTier == PlanTier.PREMIUM)
+            val otp = SecurityEncryptionHelper.generateOneTimeOtpCode()
+            db.collection("users").document(targetUserId).update(
+                mapOf(
+                    "pendingOtpCode" to otp,
+                    "pendingOtpPlanTier" to planTier.wireValue,
+                    "pendingOtpBillingCycle" to billingCycle.wireValue,
+                    "pendingOtpUsed" to false,
+                    "pendingOtpCreatedAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(otp)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docPath)
             Result.failure(e)
         }
     }
@@ -435,7 +753,11 @@ class EthioFitnessRepository(
                 "carbsGrams" to analysis.carbsGrams.coerceIn(0.0, 500.0),
                 "fatsGrams" to analysis.fatsGrams.coerceIn(0.0, 500.0),
                 "fiberGrams" to analysis.fiberGrams.coerceIn(0.0, 200.0),
-                "micronutrients" to analysis.micronutrients.take(300).ifBlank { "Iron, Potassium, B-Vitamins" },
+                "sugarGrams" to analysis.sugarGrams.coerceIn(0.0, 500.0),
+                "sodiumMg" to analysis.sodiumMg.coerceIn(0.0, 15000.0),
+                "micronutrients" to analysis.micronutrients.take(500).ifBlank { "Iron, Potassium, B-Vitamins" },
+                "mineralsDetail" to analysis.mineralsDetail.take(600),
+                "vitaminsDetail" to analysis.vitaminsDetail.take(600),
                 "healthScore" to analysis.healthScore.coerceIn(1, 10),
                 "dietaryAdvice" to analysis.dietaryAdvice.take(600).ifBlank { "Balanced portion." },
                 "dateKey" to dateKey,

@@ -27,6 +27,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Bolt
 import androidx.compose.material.icons.rounded.Email
+import androidx.compose.material.icons.rounded.LocalHospital
+import androidx.compose.material.icons.rounded.Medication
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
 import androidx.compose.material3.Button
@@ -56,6 +58,7 @@ import com.example.core.AppLanguage
 import com.example.core.EthioFitnessRules
 import com.example.core.EthioStrings
 import com.example.core.LocalizedStrings
+import com.example.model.MealBudgetTier
 import com.example.ui.components.AppTopBrandBar
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -75,7 +78,11 @@ fun OnboardingScreen(
         weightKg: Double,
         heightCm: Double,
         fitnessGoal: String,
+        targetMuscleGroup: String?,
         activityLevel: String,
+        medicalCondition: String?,
+        medications: String?,
+        mealBudgetTier: MealBudgetTier,
         preferredLanguage: AppLanguage
     ) -> Unit,
     onSignOut: () -> Unit
@@ -87,11 +94,15 @@ fun OnboardingScreen(
     var heightText by remember { mutableStateOf("175") }
     var gender by remember { mutableStateOf("Male") }
     var fitnessGoal by remember { mutableStateOf("Weight Loss") }
+    var targetMuscleGroup by remember { mutableStateOf("Abs") }
     var activityLevel by remember { mutableStateOf("Moderately Active") }
+    var medicalCondition by remember { mutableStateOf("") }
+    var medications by remember { mutableStateOf("") }
+    var budgetTier by remember { mutableStateOf(MealBudgetTier.BUDGET) }
     var validationError by remember { mutableStateOf<String?>(null) }
 
     val genderOptions = listOf("Male", "Female")
-    val goalOptions = listOf("Weight Loss", "Muscle Gain", "Maintain Weight", "Endurance")
+    val goalOptions = EthioFitnessRules.GOAL_OPTIONS
     val activityOptions = listOf("Sedentary", "Lightly Active", "Moderately Active", "Very Active")
 
     val previewCalories = remember(ageText, gender, weightText, heightText, activityLevel, fitnessGoal) {
@@ -320,6 +331,24 @@ fun OnboardingScreen(
                     }
                 }
 
+                if (fitnessGoal == "Muscle Gain") {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(strings.targetMuscleLabel, style = MaterialTheme.typography.titleMedium)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            EthioFitnessRules.TARGET_MUSCLE_OPTIONS.forEach { muscle ->
+                                FilterChip(
+                                    selected = targetMuscleGroup == muscle,
+                                    onClick = { targetMuscleGroup = muscle },
+                                    label = { Text(muscle) }
+                                )
+                            }
+                        }
+                    }
+                }
+
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(strings.activityLabel, style = MaterialTheme.typography.titleMedium)
                     FlowRow(
@@ -335,6 +364,41 @@ fun OnboardingScreen(
                                     selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
                                     selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
+                            )
+                        }
+                    }
+                }
+
+                // Medical & Budget Preferences (Encrypted)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(strings.medicalTitle, style = MaterialTheme.typography.titleMedium)
+                    OutlinedTextField(
+                        value = medicalCondition,
+                        onValueChange = { medicalCondition = it },
+                        label = { Text(strings.medicalConditionLabel) },
+                        leadingIcon = { Icon(Icons.Rounded.LocalHospital, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = medications,
+                        onValueChange = { medications = it },
+                        label = { Text(strings.medicationsLabel) },
+                        leadingIcon = { Icon(Icons.Rounded.Medication, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Text(strings.budgetTierLabel, style = MaterialTheme.typography.titleMedium)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(
+                            MealBudgetTier.BUDGET to strings.budgetLow,
+                            MealBudgetTier.STANDARD to strings.budgetStandard,
+                            MealBudgetTier.HIGH_PROTEIN to strings.budgetHighProtein
+                        ).forEach { (tier, label) ->
+                            FilterChip(
+                                selected = budgetTier == tier,
+                                onClick = { budgetTier = tier },
+                                label = { Text(label) }
                             )
                         }
                     }
@@ -383,7 +447,11 @@ fun OnboardingScreen(
                                 weight!!,
                                 height!!,
                                 fitnessGoal,
+                                if (fitnessGoal == "Muscle Gain") targetMuscleGroup else null,
                                 activityLevel,
+                                medicalCondition.trim().takeIf { it.isNotEmpty() },
+                                medications.trim().takeIf { it.isNotEmpty() },
+                                budgetTier,
                                 currentLanguage
                             )
                         }

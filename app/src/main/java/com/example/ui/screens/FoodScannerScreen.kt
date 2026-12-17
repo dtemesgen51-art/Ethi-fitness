@@ -256,10 +256,10 @@ fun FoodScannerScreen(
                                 strings = strings,
                                 previewBitmap = scannerState.previewBitmap,
                                 result = scannerState.result,
-                                showMicronutrients = subscriptionInfo.canUseUnlimitedScans,
+                                showFullNutrientsByGram = subscriptionInfo.canUseFullNutrientGramBreakdown,
                                 isLogging = isLoggingMeal,
                                 onRetake = onResetScanner,
-                                onUpgradePremium = { onOpenUpgradeModal(PlanTier.PREMIUM) },
+                                onUpgradeEconomyOrPremium = { onOpenUpgradeModal(PlanTier.ECONOMY) },
                                 onLogMeal = { mealType -> onLogMeal(scannerState.result, mealType) }
                             )
                         }
@@ -509,10 +509,10 @@ private fun NutritionBreakdownResultCard(
     strings: LocalizedStrings,
     previewBitmap: Bitmap,
     result: FoodAnalysisResult,
-    showMicronutrients: Boolean,
+    showFullNutrientsByGram: Boolean,
     isLogging: Boolean,
     onRetake: () -> Unit,
-    onUpgradePremium: () -> Unit,
+    onUpgradeEconomyOrPremium: () -> Unit,
     onLogMeal: (String) -> Unit
 ) {
     val mealTypes = listOf("Breakfast", "Lunch", "Dinner", "Snack")
@@ -565,6 +565,7 @@ private fun NutritionBreakdownResultCard(
                 }
             }
 
+            // Primary Macros by Gram
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -575,7 +576,18 @@ private fun NutritionBreakdownResultCard(
                 ScannerMacroPill(strings.fiberLabel, "${result.fiberGrams.roundToInt()}g", Modifier.weight(1f))
             }
 
-            // Micronutrients section (unlocked for Premium, teaser for Economy)
+            // 2.1 Full Nutrients & Minerals Breakdown by Gram/mg (Included in BOTH Economy & Premium)
+            if (showFullNutrientsByGram) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ScannerMacroPill(strings.sugarLabel, "${result.sugarGrams.roundToInt()}g", Modifier.weight(1f))
+                    ScannerMacroPill(strings.sodiumLabel, "${result.sodiumMg.roundToInt()}mg", Modifier.weight(1f))
+                    ScannerMacroPill("Score", "${result.healthScore}/10", Modifier.weight(1f))
+                }
+            }
+
             Surface(
                 shape = RoundedCornerShape(14.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant
@@ -584,18 +596,34 @@ private fun NutritionBreakdownResultCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Text(
                         text = "${strings.micronutrientsTitle} • Score ${result.healthScore}/10",
                         style = MaterialTheme.typography.labelLarge,
-                        color = MaterialTheme.colorScheme.primary
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
                     )
-                    if (showMicronutrients) {
-                        Text(
-                            text = result.micronutrients,
-                            style = MaterialTheme.typography.bodyMedium
-                        )
+                    if (showFullNutrientsByGram) {
+                        if (result.mineralsDetail.isNotBlank()) {
+                            Text(
+                                text = "${strings.mineralsTitle}: ${result.mineralsDetail}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                        if (result.vitaminsDetail.isNotBlank()) {
+                            Text(
+                                text = "${strings.vitaminsTitle}: ${result.vitaminsDetail}",
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
+                        if (result.mineralsDetail.isBlank() && result.vitaminsDetail.isBlank()) {
+                            Text(
+                                text = result.micronutrients,
+                                style = MaterialTheme.typography.bodyMedium
+                            )
+                        }
                     } else {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -614,21 +642,27 @@ private fun NutritionBreakdownResultCard(
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedButton(
-                                onClick = onUpgradePremium,
+                                onClick = onUpgradeEconomyOrPremium,
                                 modifier = Modifier.height(48.dp)
                             ) {
-                                Text("Premium")
+                                Text(strings.upgradeNow)
                             }
                         }
                     }
                 }
             }
 
-            Text(
-                text = result.dietaryAdvice,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f)
+            ) {
+                Text(
+                    text = result.dietaryAdvice,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(12.dp)
+                )
+            }
 
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 mealTypes.forEach { type ->
